@@ -30,38 +30,55 @@
   const ollamaStatusNote = document.getElementById("ollamaStatusNote");
   const openaiModelsNote = document.getElementById("openaiModelsNote");
 
-  const CUSTOM_MODEL_VALUE = "__custom__";
+  const CUSTOM_VALUE = "__custom__";
   let cachedPresets = null;
 
-  const MODEL_SELECTORS = [
+  const CUSTOM_SELECTORS = [
     { selectId: "setOpenaiStt", customId: "setOpenaiSttCustom" },
     { selectId: "setOpenaiTranslate", customId: "setOpenaiTranslateCustom" },
     { selectId: "setOpenaiSummary", customId: "setOpenaiSummaryCustom" },
     { selectId: "setLocalStt", customId: "setLocalSttCustom" },
     { selectId: "setOllamaModel", customId: "setOllamaModelCustom" },
+    { selectId: "setSourceLang", customId: "setSourceLangCustom" },
+    { selectId: "setTargetLang", customId: "setTargetLangCustom" },
+    { selectId: "liveSourceLang", customId: "liveSourceLangCustom" },
+    { selectId: "liveTargetLang", customId: "liveTargetLangCustom" },
+    { selectId: "fileSourceLang", customId: "fileSourceLangCustom" },
+    { selectId: "fileTargetLang", customId: "fileTargetLangCustom" },
   ];
 
   const MODEL_HINTS = {
-    "gpt-transcribe": "최신 권장 — 파일 전사 ($0.0045/분)",
-    "gpt-live-transcribe": "실시간 스트리밍 전사 ($0.017/분)",
-    "whisper-1": "구버전 (2027 초 종료 예정)",
-    "gpt-6-luna": "GPT-6 초고속·초저가 — 실시간 번역 추천",
-    "gpt-6.1-terra": "GPT-6 명확한 글쓰기 — 미팅 메모 추천",
-    "gpt-6.2-sol": "GPT-6 균형형 · 고급 업무",
-    "gpt-6.3-astra": "GPT-6 최상위 플래그십",
-    "gpt-5.4-nano": "GPT-5.4 경량 · 저지연",
-    "gpt-5.4-mini": "GPT-5.4 중급 · 고속",
-    "gpt-5.4": "GPT-5.4 플래그십",
-    "gpt-5.4-pro": "GPT-5.4 상위 추론",
-    "gpt-4o-mini": "구버전 (2027-01 종료 예정)",
-    "gpt-4o": "구버전 (2027-01 종료 예정)",
-    "gpt-4.1": "구버전 (2027-01 종료 예정)",
-    "gpt-4.1-mini": "구버전 (2027-01 종료 예정)",
-    tiny: "가장 빠름 · 저사양",
-    base: "빠름 · 가벼운 회의",
-    small: "균형 기본값",
-    medium: "높은 정확도",
-    "large-v3-turbo": "최고 정확도 · GPU 권장",
+    "gpt-transcribe": "Recommended — File STT ($0.0045/min)",
+    "gpt-live-transcribe": "Real-time streaming STT ($0.017/min)",
+    "whisper-1": "Legacy (retiring early 2027)",
+    "gpt-6-luna": "GPT-6 ultra-fast & low-cost — Translation recommended",
+    "gpt-6.1-terra": "GPT-6 clear writing — Meeting Notes recommended",
+    "gpt-6.2-sol": "GPT-6 balanced flagship",
+    "gpt-6.3-astra": "GPT-6 top flagship",
+    "gpt-5.4-nano": "GPT-5.4 fast lightweight",
+    "gpt-5.4-mini": "GPT-5.4 fast mid-tier",
+    "gpt-5.4": "GPT-5.4 flagship",
+    "gpt-5.4-pro": "GPT-5.4 advanced reasoning",
+    "gpt-4o-mini": "Legacy (retiring Jan 2027)",
+    "gpt-4o": "Legacy (retiring Jan 2027)",
+    "gpt-4.1": "Legacy (retiring Jan 2027)",
+    "gpt-4.1-mini": "Legacy (retiring Jan 2027)",
+    tiny: "Fastest · Low resource",
+    base: "Fast · Lightweight",
+    small: "Balanced default",
+    medium: "High accuracy",
+    "large-v3-turbo": "Best accuracy · GPU recommended",
+  };
+
+  const DEFAULT_LANGUAGE_LABELS = {
+    auto: "Auto-detect",
+    ko: "Korean (ko)",
+    en: "English (en)",
+    zh: "Chinese (zh)",
+    ja: "Japanese (ja)",
+    fr: "French (fr)",
+    es: "Spanish (es)",
+    de: "German (de)",
   };
 
   let ws = null;
@@ -88,8 +105,8 @@
   }
 
   function speakerLabel(speaker) {
-    if (speaker === "me") return { text: "나", cls: "me" };
-    if (speaker === "remote") return { text: "상대방", cls: "remote" };
+    if (speaker === "me") return { text: "Me", cls: "me" };
+    if (speaker === "remote") return { text: "Remote", cls: "remote" };
     return speaker ? { text: speaker, cls: "" } : null;
   }
 
@@ -142,7 +159,7 @@
       const pending = document.createElement("div");
       pending.className = "translating-hint";
       pending.dataset.role = "translation";
-      pending.textContent = "번역 중...";
+      pending.textContent = "Translating...";
       item.appendChild(pending);
     }
 
@@ -189,7 +206,7 @@
     return hint ? `${modelId} — ${hint}` : modelId;
   }
 
-  function populateModelSelect(selectId, customId, currentValue, groups) {
+  function populateGroupedSelect(selectId, customId, currentValue, groups, labelFn) {
     const select = document.getElementById(selectId);
     const customInput = document.getElementById(customId);
     if (!select || !customInput) return;
@@ -205,20 +222,24 @@
       });
       if (uniqueItems.length === 0) return;
 
-      const optgroup = document.createElement("optgroup");
-      optgroup.label = group.label;
-      uniqueItems.forEach((modelId) => {
+      const container = group.label ? document.createElement("optgroup") : select;
+      if (group.label) {
+        container.label = group.label;
+      }
+      uniqueItems.forEach((itemId) => {
         const opt = document.createElement("option");
-        opt.value = modelId;
-        opt.textContent = formatModelLabel(modelId);
-        optgroup.appendChild(opt);
+        opt.value = itemId;
+        opt.textContent = labelFn ? labelFn(itemId) : itemId;
+        container.appendChild(opt);
       });
-      select.appendChild(optgroup);
+      if (group.label) {
+        select.appendChild(container);
+      }
     });
 
     const customOpt = document.createElement("option");
-    customOpt.value = CUSTOM_MODEL_VALUE;
-    customOpt.textContent = "직접 입력...";
+    customOpt.value = CUSTOM_VALUE;
+    customOpt.textContent = "Custom...";
     select.appendChild(customOpt);
 
     if (currentValue && seen.has(currentValue)) {
@@ -227,28 +248,29 @@
       customInput.classList.add("hidden");
       customInput.required = false;
     } else {
-      select.value = CUSTOM_MODEL_VALUE;
+      select.value = CUSTOM_VALUE;
       customInput.value = currentValue || "";
       customInput.classList.remove("hidden");
       customInput.required = true;
     }
   }
 
-  function readModelSelectValue(selectId, customId) {
+  function readSelectValue(selectId, customId) {
     const select = document.getElementById(selectId);
     const customInput = document.getElementById(customId);
-    if (select.value === CUSTOM_MODEL_VALUE) {
+    if (!select) return "";
+    if (select.value === CUSTOM_VALUE && customInput) {
       return customInput.value.trim();
     }
     return select.value.trim();
   }
 
-  MODEL_SELECTORS.forEach(({ selectId, customId }) => {
+  CUSTOM_SELECTORS.forEach(({ selectId, customId }) => {
     const select = document.getElementById(selectId);
     const customInput = document.getElementById(customId);
     if (!select || !customInput) return;
     select.addEventListener("change", () => {
-      const isCustom = select.value === CUSTOM_MODEL_VALUE;
+      const isCustom = select.value === CUSTOM_VALUE;
       customInput.classList.toggle("hidden", !isCustom);
       customInput.required = isCustom;
       if (isCustom) customInput.focus();
@@ -260,7 +282,7 @@
     const stt = settings.mode === "local" ? settings.local_stt_model : settings.openai_stt_model;
     const tr = settings.mode === "local" ? settings.ollama_model : settings.openai_translate_model;
     const sum = settings.mode === "local" ? settings.ollama_model : settings.openai_summary_model;
-    const label = `현재 모델: STT ${stt} · 번역 ${tr} · 메모 ${sum}`;
+    const label = `Models: STT ${stt} · Translate ${tr} · Notes ${sum} · Target ${settings.target_language}`;
     modelSummaryBadge.dataset.tooltip = label;
     modelSummaryBadge.setAttribute("aria-label", label);
   }
@@ -283,32 +305,41 @@
       };
     }
     const p = cachedPresets || presets || {};
+    const langLabels = { ...DEFAULT_LANGUAGE_LABELS, ...(p.language_labels || {}) };
+    const formatLang = (code) => langLabels[code] || code;
+    const sourceLangs = p.source_languages || ["auto", "en", "ko", "ja", "zh", "fr", "es", "de"];
+    const targetLangs = p.target_languages || ["ko", "en", "zh", "ja", "fr", "es", "de"];
 
-    populateModelSelect("setOpenaiStt", "setOpenaiSttCustom", settings.openai_stt_model, [
-      { label: "추천 STT 모델", items: p.openai_stt_recommended || p.openai_stt || [] },
-      { label: "내 OpenAI 계정 실시간 조회 모델", items: p.openai_stt_live || [] },
-    ]);
-    populateModelSelect("setOpenaiTranslate", "setOpenaiTranslateCustom", settings.openai_translate_model, [
-      { label: "추천 번역 LLM", items: p.openai_translate_recommended || p.openai_translate || [] },
-      { label: "내 OpenAI 계정 전체 채팅 모델", items: p.openai_chat_live || [] },
-    ]);
-    populateModelSelect("setOpenaiSummary", "setOpenaiSummaryCustom", settings.openai_summary_model, [
-      { label: "추천 미팅 메모 LLM", items: p.openai_summary_recommended || p.openai_summary || [] },
-      { label: "내 OpenAI 계정 전체 채팅 모델", items: p.openai_chat_live || [] },
-    ]);
-    populateModelSelect("setLocalStt", "setLocalSttCustom", settings.local_stt_model, [
-      { label: "faster-whisper 로컬 모델", items: p.local_stt || [] },
-    ]);
-    populateModelSelect("setOllamaModel", "setOllamaModelCustom", settings.ollama_model, [
-      { label: "설치된 로컬 Ollama 모델", items: p.ollama_installed || [] },
-      { label: "추천 Ollama 모델", items: p.ollama || [] },
-    ]);
+    populateGroupedSelect("setOpenaiStt", "setOpenaiSttCustom", settings.openai_stt_model, [
+      { label: "Recommended STT Models", items: p.openai_stt_recommended || p.openai_stt || [] },
+      { label: "Your OpenAI Account Models", items: p.openai_stt_live || [] },
+    ], formatModelLabel);
+    populateGroupedSelect("setOpenaiTranslate", "setOpenaiTranslateCustom", settings.openai_translate_model, [
+      { label: "Recommended Translation LLMs", items: p.openai_translate_recommended || p.openai_translate || [] },
+      { label: "Your OpenAI Account Models", items: p.openai_chat_live || [] },
+    ], formatModelLabel);
+    populateGroupedSelect("setOpenaiSummary", "setOpenaiSummaryCustom", settings.openai_summary_model, [
+      { label: "Recommended Meeting Notes LLMs", items: p.openai_summary_recommended || p.openai_summary || [] },
+      { label: "Your OpenAI Account Models", items: p.openai_chat_live || [] },
+    ], formatModelLabel);
+    populateGroupedSelect("setLocalStt", "setLocalSttCustom", settings.local_stt_model, [
+      { label: "Local faster-whisper Models", items: p.local_stt || [] },
+    ], formatModelLabel);
+    populateGroupedSelect("setOllamaModel", "setOllamaModelCustom", settings.ollama_model, [
+      { label: "Installed Local Ollama Models", items: p.ollama_installed || [] },
+      { label: "Recommended Ollama Models", items: p.ollama || [] },
+    ], formatModelLabel);
+
+    populateGroupedSelect("setSourceLang", "setSourceLangCustom", settings.source_language, [
+      { label: "", items: sourceLangs },
+    ], formatLang);
+    populateGroupedSelect("setTargetLang", "setTargetLangCustom", settings.target_language, [
+      { label: "", items: targetLangs },
+    ], formatLang);
 
     document.getElementById("setOllamaUrl").value = settings.ollama_base_url;
     document.getElementById("setMode").value = settings.mode;
     document.getElementById("setPrefer").value = settings.prefer;
-    document.getElementById("setSourceLang").value = settings.source_language;
-    document.getElementById("setTargetLang").value = settings.target_language;
     document.getElementById("setVadSilence").value = settings.vad_silence_seconds;
     document.getElementById("setVadMaxUtterance").value = settings.vad_max_utterance_seconds;
 
@@ -316,21 +347,30 @@
     const liveSttCount = (p.openai_stt_live || []).length;
     openaiModelsNote.textContent =
       liveChatCount + liveSttCount > 0
-        ? `(계정 모델 ${liveChatCount + liveSttCount}개 로드됨)`
-        : "(기본 프리셋 사용 중)";
+        ? `(${liveChatCount + liveSttCount} account models loaded)`
+        : "(using built-in presets)";
 
     const installed = Array.isArray(p.ollama_installed) ? p.ollama_installed : [];
     ollamaStatusNote.textContent = installed.length
-      ? `(설치됨 ${installed.length}개)`
-      : "(Ollama 미감지)";
+      ? `(${installed.length} installed)`
+      : "(Ollama not detected)";
 
     if (syncTabDefaults) {
       document.getElementById("liveMode").value = settings.mode;
-      document.getElementById("liveSourceLang").value = settings.source_language;
-      document.getElementById("liveTargetLang").value = settings.target_language;
+      populateGroupedSelect("liveSourceLang", "liveSourceLangCustom", settings.source_language, [
+        { label: "", items: sourceLangs },
+      ], formatLang);
+      populateGroupedSelect("liveTargetLang", "liveTargetLangCustom", settings.target_language, [
+        { label: "", items: targetLangs },
+      ], formatLang);
+
       document.getElementById("fileMode").value = settings.mode;
-      document.getElementById("fileSourceLang").value = settings.source_language;
-      document.getElementById("fileTargetLang").value = settings.target_language;
+      populateGroupedSelect("fileSourceLang", "fileSourceLangCustom", settings.source_language, [
+        { label: "", items: sourceLangs },
+      ], formatLang);
+      populateGroupedSelect("fileTargetLang", "fileTargetLangCustom", settings.target_language, [
+        { label: "", items: targetLangs },
+      ], formatLang);
     }
 
     renderModelBadge(settings);
@@ -340,11 +380,11 @@
     try {
       const res = await fetch(`/api/settings?probe_openai=${probeOpenai ? "true" : "false"}`);
       const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "설정 불러오기 실패");
+      if (!res.ok) throw new Error(data.detail || "Failed to load settings");
       populateSettingsUI(data.settings, data.presets, syncTabDefaults);
-      settingsStatus.textContent = "적용 중";
+      settingsStatus.textContent = "Active";
     } catch (err) {
-      settingsStatus.textContent = "로드 오류";
+      settingsStatus.textContent = "Load Error";
       showNotice(err.message);
     }
   }
@@ -360,19 +400,21 @@
 
   function resetLiveViewUI() {
     captionFeed.innerHTML =
-      '<p class="empty-hint">회의를 시작하면 인식된 원문과 번역 자막이 실시간으로 표시됩니다.</p>';
+      '<p class="empty-hint">Start a meeting to view live speech recognition and real-time translations here.</p>';
     setLiveMemo("");
-    liveMemoViewer.textContent = "회의가 종료되면 요약·결정 사항·액션 아이템이 이곳에 생성됩니다.";
-    meetingStatus.textContent = "대기 중";
+    liveMemoViewer.textContent =
+      "Structured summary, key points, decisions, and action items will appear here when the meeting ends.";
+    meetingStatus.textContent = "Idle";
   }
 
   function resetFileViewUI() {
     const input = document.getElementById("audioFileInput");
     if (input) input.value = "";
     fileResultFeed.innerHTML =
-      '<p class="empty-hint">오디오 파일을 선택하고 실행하면 원문 세그먼트와 타임스탬프가 표시됩니다.</p>';
-    fileMemoViewer.textContent = "'미팅 메모 함께 생성'을 선택하면 요약 결과가 표시됩니다.";
-    fileStatus.textContent = "대기 중";
+      '<p class="empty-hint">Choose an audio file and start transcription to see timestamped segments here.</p>';
+    fileMemoViewer.textContent =
+      'Enable "Generate Meeting Notes" to create a structured Markdown summary.';
+    fileStatus.textContent = "Idle";
     lastFileExports = null;
     lastFileStem = "transcript";
     fileExportBtns.forEach((btn) => {
@@ -381,14 +423,12 @@
     downloadFileMemoBtn.disabled = true;
   }
 
-  // 탭 전환
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (btn.dataset.tab) switchTab(btn.dataset.tab);
     });
   });
 
-  // 모델 칩 클릭 시 설정 탭으로 바로 이동
   modelSummaryBadge.addEventListener("click", () => {
     if (document.body.classList.contains("overlay-mode")) {
       setOverlayMode(false);
@@ -396,7 +436,6 @@
     switchTab("settings");
   });
 
-  // 화면 초기화 버튼 (실시간 세션 및 파일 화면 상태 리셋)
   resetScreenBtn.addEventListener("click", async () => {
     clearNotice();
     const activeTabBtn = document.querySelector(".tab-btn.active");
@@ -404,32 +443,31 @@
 
     if (currentTab === "file") {
       resetFileViewUI();
-      showNotice("오디오 파일 변환 화면을 초기화했습니다.");
+      showNotice("Audio file view has been reset.");
       return;
     }
 
     if (meetingActive) {
-      showNotice("회의가 진행 중입니다. 먼저 회의를 종료한 뒤 화면을 초기화하세요.");
+      showNotice("A meeting is currently active. Stop the meeting before resetting.");
       return;
     }
 
     try {
       const res = await fetch("/api/meeting/reset", { method: "POST" });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "화면 초기화 실패");
+      if (!res.ok) throw new Error(data.detail || "Reset failed");
       resetLiveViewUI();
       resetFileViewUI();
-      showNotice("화면과 세션 기록을 초기화했습니다.");
+      showNotice("Screen and session history have been reset.");
     } catch (err) {
       showNotice(err.message);
     }
   });
 
-  // 오버레이(자막 전용 미니모드) 토글
   function setOverlayMode(enabled) {
     document.body.classList.toggle("overlay-mode", enabled);
     overlayToggleBtn.classList.toggle("active", enabled);
-    const label = enabled ? "전체 화면 복귀" : "자막 미니모드";
+    const label = enabled ? "Exit Mini Mode" : "Mini Caption Mode";
     overlayToggleBtn.dataset.tooltip = label;
     overlayToggleBtn.setAttribute("aria-label", label);
   }
@@ -442,23 +480,21 @@
     setOverlayMode(!document.body.classList.contains("overlay-mode"));
   });
 
-  // 서버 상태 확인
   async function loadHealth() {
     try {
       const res = await fetch("/api/health");
       const data = await res.json();
       healthDot.classList.add("ok");
-      const apiState = data.openai_configured ? "OpenAI + 로컬 준비됨" : "오프라인 로컬 모드";
-      const label = `서버 연결됨 (${data.platform} · ${apiState})`;
+      const apiState = data.openai_configured ? "OpenAI + Local Ready" : "Offline Local Mode";
+      const label = `Connected (${data.platform} · ${apiState})`;
       envStatusTooltip.dataset.tooltip = label;
       envStatusTooltip.setAttribute("aria-label", label);
     } catch {
-      envStatusTooltip.dataset.tooltip = "서버 연결 실패";
-      envStatusTooltip.setAttribute("aria-label", "서버 연결 실패");
+      envStatusTooltip.dataset.tooltip = "Server unreachable";
+      envStatusTooltip.setAttribute("aria-label", "Server unreachable");
     }
   }
 
-  // WebSocket 연결
   function connectWebSocket() {
     const proto = window.location.protocol === "https:" ? "wss" : "ws";
     ws = new WebSocket(`${proto}://${window.location.host}/ws/meeting`);
@@ -485,12 +521,12 @@
         if (msg.data.memo && msg.data.memo.markdown) {
           setLiveMemo(msg.data.memo.markdown);
         } else if (msg.data.memo_error) {
-          showNotice(`미팅 메모 생성 경고: ${msg.data.memo_error}`);
+          showNotice(`Meeting notes warning: ${msg.data.memo_error}`);
           setLiveMemo("");
-          liveMemoViewer.textContent = "미팅 메모 생성 중 오류가 발생했습니다.";
+          liveMemoViewer.textContent = "Failed to generate meeting notes.";
         } else {
           setLiveMemo("");
-          liveMemoViewer.textContent = "인식된 발화가 없어 미팅 메모가 생성되지 않았습니다.";
+          liveMemoViewer.textContent = "No speech detected; meeting notes were not generated.";
         }
       } else if (msg.type === "reset") {
         updateMeetingUI(false);
@@ -509,7 +545,7 @@
     meetingActive = Boolean(active);
     startBtn.disabled = meetingActive;
     stopBtn.disabled = !meetingActive;
-    meetingStatus.textContent = meetingActive ? "실시간 녹음 · 번역 중" : "대기 중";
+    meetingStatus.textContent = meetingActive ? "Recording & Translating..." : "Idle";
   }
 
   function setLiveMemo(markdown) {
@@ -530,15 +566,15 @@
           title: document.getElementById("liveTitle").value,
           source: document.getElementById("liveSource").value,
           mode: document.getElementById("liveMode").value,
-          language: document.getElementById("liveSourceLang").value || "auto",
-          target_language: document.getElementById("liveTargetLang").value || "ko",
+          language: readSelectValue("liveSourceLang", "liveSourceLangCustom") || "auto",
+          target_language: readSelectValue("liveTargetLang", "liveTargetLangCustom") || "ko",
           enable_translation: document.getElementById("liveTranslate").checked,
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "회의 시작 실패");
+      if (!res.ok) throw new Error(data.detail || "Failed to start meeting");
       captionFeed.innerHTML = "";
-      liveMemoViewer.textContent = "회의 진행 중... 종료 시 미팅 메모가 자동 생성됩니다.";
+      liveMemoViewer.textContent = "Meeting in progress... Notes will be generated automatically when stopped.";
       updateMeetingUI(true);
     } catch (err) {
       showNotice(err.message);
@@ -548,7 +584,7 @@
 
   stopBtn.addEventListener("click", async () => {
     stopBtn.disabled = true;
-    meetingStatus.textContent = "종료 및 메모 생성 중...";
+    meetingStatus.textContent = "Stopping & generating notes...";
     try {
       const res = await fetch("/api/meeting/stop", {
         method: "POST",
@@ -556,16 +592,16 @@
         body: JSON.stringify({ generate_memo: true }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "회의 종료 실패");
+      if (!res.ok) throw new Error(data.detail || "Failed to stop meeting");
       if (data.memo && data.memo.markdown) {
         setLiveMemo(data.memo.markdown);
       } else if (data.memo_error) {
-        showNotice(`미팅 메모 생성 경고: ${data.memo_error}`);
+        showNotice(`Meeting notes warning: ${data.memo_error}`);
         setLiveMemo("");
-        liveMemoViewer.textContent = "미팅 메모 생성 중 오류가 발생했습니다.";
+        liveMemoViewer.textContent = "Failed to generate meeting notes.";
       } else {
         setLiveMemo("");
-        liveMemoViewer.textContent = "인식된 발화가 없어 미팅 메모가 생성되지 않았습니다.";
+        liveMemoViewer.textContent = "No speech detected; meeting notes were not generated.";
       }
       updateMeetingUI(false);
     } catch (err) {
@@ -575,30 +611,29 @@
   });
 
   clearLiveBtn.addEventListener("click", () => {
-    captionFeed.innerHTML = '<p class="empty-hint">화면이 비워졌습니다.</p>';
+    captionFeed.innerHTML = '<p class="empty-hint">Caption feed cleared.</p>';
   });
 
   copyLiveMemoBtn.addEventListener("click", async () => {
     if (lastLiveMemoMarkdown) {
       await navigator.clipboard.writeText(lastLiveMemoMarkdown);
-      showNotice("미팅 메모를 클립보드에 복사했습니다.");
+      showNotice("Meeting notes copied to clipboard.");
     }
   });
 
   downloadLiveMemoBtn.addEventListener("click", () => {
     if (lastLiveMemoMarkdown) {
-      const title = (document.getElementById("liveTitle").value || "meeting_memo").replace(/\s+/g, "_");
+      const title = (document.getElementById("liveTitle").value || "meeting_notes").replace(/\s+/g, "_");
       downloadText(`${title}.md`, lastLiveMemoMarkdown);
     }
   });
 
-  // 파일 변환 제출
   fileForm.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     clearNotice();
     const input = document.getElementById("audioFileInput");
     if (!input.files || !input.files[0]) {
-      showNotice("오디오 파일을 선택하세요.");
+      showNotice("Please select an audio file.");
       return;
     }
 
@@ -607,18 +642,18 @@
     const formData = new FormData();
     formData.append("file", file);
     formData.append("mode", document.getElementById("fileMode").value);
-    formData.append("language", document.getElementById("fileSourceLang").value || "auto");
-    formData.append("target_language", document.getElementById("fileTargetLang").value || "ko");
+    formData.append("language", readSelectValue("fileSourceLang", "fileSourceLangCustom") || "auto");
+    formData.append("target_language", readSelectValue("fileTargetLang", "fileTargetLangCustom") || "ko");
     formData.append("translate", String(document.getElementById("fileTranslate").checked));
     formData.append("summarize", String(document.getElementById("fileSummarize").checked));
 
     fileSubmitBtn.disabled = true;
-    fileStatus.textContent = "변환 중...";
+    fileStatus.textContent = "Transcribing...";
 
     try {
       const res = await fetch("/api/transcribe", { method: "POST", body: formData });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "파일 변환 실패");
+      if (!res.ok) throw new Error(data.detail || "Transcription failed");
 
       fileResultFeed.innerHTML = "";
       const translations = data.translations || [];
@@ -627,7 +662,7 @@
       } else if (data.transcript && Array.isArray(data.transcript.segments) && data.transcript.segments.length > 0) {
         data.transcript.segments.forEach((seg) => appendCaption(fileResultFeed, { segment: seg }));
       } else {
-        fileResultFeed.innerHTML = `<div class="caption-item">${data.transcript?.text || "(추출된 텍스트 없음)"}</div>`;
+        fileResultFeed.innerHTML = `<div class="caption-item">${data.transcript?.text || "(No speech detected)"}</div>`;
       }
 
       lastFileExports = data.exports || null;
@@ -639,17 +674,17 @@
         fileMemoViewer.textContent = data.memo.markdown;
         downloadFileMemoBtn.disabled = false;
       } else {
-        fileMemoViewer.textContent = "미팅 메모가 요청되지 않았습니다.";
+        fileMemoViewer.textContent = "Meeting notes were not requested.";
         downloadFileMemoBtn.disabled = true;
       }
 
       if (Array.isArray(data.notices) && data.notices.length > 0) {
         showNotice(data.notices.join(" | "));
       }
-      fileStatus.textContent = `완료 (${data.transcript?.provider || ""})`;
+      fileStatus.textContent = `Done (${data.transcript?.provider || ""})`;
     } catch (err) {
       showNotice(err.message);
-      fileStatus.textContent = "오류";
+      fileStatus.textContent = "Error";
     } finally {
       fileSubmitBtn.disabled = false;
     }
@@ -667,27 +702,26 @@
 
   downloadFileMemoBtn.addEventListener("click", () => {
     if (lastFileExports && lastFileExports.markdown) {
-      downloadText(`${lastFileStem}_memo.md`, lastFileExports.markdown);
+      downloadText(`${lastFileStem}_notes.md`, lastFileExports.markdown);
     }
   });
 
-  // 설정 저장 / 초기화 / Ollama 모델 조회
   settingsForm.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     clearNotice();
-    settingsStatus.textContent = "저장 중...";
+    settingsStatus.textContent = "Saving...";
     try {
       const payload = {
-        openai_stt_model: readModelSelectValue("setOpenaiStt", "setOpenaiSttCustom"),
-        openai_translate_model: readModelSelectValue("setOpenaiTranslate", "setOpenaiTranslateCustom"),
-        openai_summary_model: readModelSelectValue("setOpenaiSummary", "setOpenaiSummaryCustom"),
-        local_stt_model: readModelSelectValue("setLocalStt", "setLocalSttCustom"),
+        openai_stt_model: readSelectValue("setOpenaiStt", "setOpenaiSttCustom"),
+        openai_translate_model: readSelectValue("setOpenaiTranslate", "setOpenaiTranslateCustom"),
+        openai_summary_model: readSelectValue("setOpenaiSummary", "setOpenaiSummaryCustom"),
+        local_stt_model: readSelectValue("setLocalStt", "setLocalSttCustom"),
         ollama_base_url: document.getElementById("setOllamaUrl").value.trim(),
-        ollama_model: readModelSelectValue("setOllamaModel", "setOllamaModelCustom"),
+        ollama_model: readSelectValue("setOllamaModel", "setOllamaModelCustom"),
         mode: document.getElementById("setMode").value,
         prefer: document.getElementById("setPrefer").value,
-        source_language: document.getElementById("setSourceLang").value.trim(),
-        target_language: document.getElementById("setTargetLang").value.trim(),
+        source_language: readSelectValue("setSourceLang", "setSourceLangCustom"),
+        target_language: readSelectValue("setTargetLang", "setTargetLangCustom"),
         vad_silence_seconds: parseFloat(document.getElementById("setVadSilence").value),
         vad_max_utterance_seconds: parseFloat(document.getElementById("setVadMaxUtterance").value),
       };
@@ -697,32 +731,32 @@
         body: JSON.stringify(payload),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "설정 저장 실패");
+      if (!res.ok) throw new Error(data.detail || "Failed to save settings");
       populateSettingsUI(data.settings, data.presets, true);
-      settingsStatus.textContent = "저장 완료 (즉시 적용됨)";
+      settingsStatus.textContent = "Saved (applied immediately)";
     } catch (err) {
       showNotice(err.message);
-      settingsStatus.textContent = "저장 오류";
+      settingsStatus.textContent = "Save Error";
     }
   });
 
   resetSettingsBtn.addEventListener("click", async () => {
     clearNotice();
-    settingsStatus.textContent = "복원 중...";
+    settingsStatus.textContent = "Restoring defaults...";
     try {
       const res = await fetch("/api/settings/reset", { method: "POST" });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "기본값 복원 실패");
+      if (!res.ok) throw new Error(data.detail || "Failed to restore defaults");
       populateSettingsUI(data.settings, data.presets, true);
-      settingsStatus.textContent = "기본값 복원 완료";
+      settingsStatus.textContent = "Defaults restored";
     } catch (err) {
       showNotice(err.message);
-      settingsStatus.textContent = "복원 오류";
+      settingsStatus.textContent = "Reset Error";
     }
   });
 
   refreshModelsBtn.addEventListener("click", async () => {
-    settingsStatus.textContent = "OpenAI / Ollama 모델 조회 중...";
+    settingsStatus.textContent = "Refreshing OpenAI / Ollama models...";
     await loadSettings(false, true);
   });
 

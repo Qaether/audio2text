@@ -1,8 +1,4 @@
-"""STT 프로바이더 추상 인터페이스.
-
-모든 음성 인식 엔진(로컬, 클라우드, 하이브리드)은 이 인터페이스를 구현하여
-상위 파이프라인·실시간 모듈·웹 UI에서 자유롭게 교체할 수 있습니다.
-"""
+"""Abstract interface for speech-to-text (STT) providers."""
 
 from __future__ import annotations
 
@@ -19,21 +15,21 @@ from audio2text.models import TranscriptResult
 
 
 class STTProvider(ABC):
-    """음성 인식(STT) 프로바이더 추상 기반 클래스."""
+    """Abstract base class for pluggable STT providers."""
 
     @property
     @abstractmethod
     def name(self) -> str:
-        """프로바이더 식별자 (예: 'local:faster-whisper', 'cloud:openai')."""
+        """Provider identifier (e.g., 'local:faster-whisper', 'cloud:openai')."""
 
     @property
     @abstractmethod
     def model_name(self) -> str:
-        """사용 중인 모델 이름."""
+        """Active model name."""
 
     @abstractmethod
     def is_available(self) -> bool:
-        """현재 환경에서 이 프로바이더를 실행할 수 있는지 여부를 반환합니다."""
+        """Return True if this provider can run in the current environment."""
 
     @abstractmethod
     def transcribe_file(
@@ -43,7 +39,7 @@ class STTProvider(ABC):
         language: str = "auto",
         prompt: str | None = None,
     ) -> TranscriptResult:
-        """오디오 파일에서 원문 텍스트와 타임스탬프 세그먼트를 추출합니다."""
+        """Extract original-language transcript and timestamped segments from an audio file."""
 
     def transcribe_pcm(
         self,
@@ -53,14 +49,14 @@ class STTProvider(ABC):
         language: str = "auto",
         prompt: str | None = None,
     ) -> TranscriptResult:
-        """메모리 상의 float32 모노 PCM 배열을 원문 텍스트로 변환합니다.
+        """Transcribe an in-memory float32 mono PCM array.
 
-        기본 구현은 임시 WAV 파일로 저장해 `transcribe_file`에 위임합니다.
-        저지연 로컬 엔진은 이 메서드를 오버라이드해 디스크 I/O 없이 처리할 수 있습니다.
+        Default implementation writes a temporary WAV and delegates to `transcribe_file`.
+        Low-latency providers override this method to avoid disk I/O.
         """
         validate_language_code(language, allow_auto=True)
         if samples.size == 0:
-            raise ProviderExecutionError("변환할 오디오 PCM 샘플이 비어 있습니다.")
+            raise ProviderExecutionError("PCM audio buffer cannot be empty.")
 
         try:
             with tempfile.TemporaryDirectory(prefix="audio2text_pcm_") as tmp_dir:
@@ -70,6 +66,6 @@ class STTProvider(ABC):
                 result.source_path = None
                 return result
         except AudioLoadError as exc:
-            raise ProviderExecutionError(f"PCM 임시 WAV 변환에 실패했습니다: {exc}") from exc
+            raise ProviderExecutionError(f"Failed to convert PCM buffer to WAV: {exc}") from exc
         except OSError as exc:
-            raise ProviderExecutionError(f"임시 파일 처리 중 오류가 발생했습니다: {exc}") from exc
+            raise ProviderExecutionError(f"Temporary file error during PCM transcription: {exc}") from exc

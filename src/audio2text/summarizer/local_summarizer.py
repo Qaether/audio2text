@@ -1,9 +1,4 @@
-"""로컬 오프라인 미팅 메모 생성 프로바이더 (Ollama LLM + 결정론적 오프라인 추출기).
-
-1) OllamaSummarizer: 로컬 Ollama 서버가 실행 중일 때 JSON 기반 고품질 요약 수행
-2) ExtractiveOfflineSummarizer: 인터넷과 Ollama가 모두 없는 완전 오프라인 환경에서도
-   규칙 기반 핵심 문장·결정 사항·액션 아이템 추출로 미팅 메모를 보장
-"""
+"""Offline local meeting notes providers (Ollama LLM + deterministic extractive fallback)."""
 
 from __future__ import annotations
 
@@ -23,32 +18,36 @@ from audio2text.summarizer.models import ActionItem, MeetingMemo
 from audio2text.translator.models import TranslatedSegment
 
 _DECISION_CUES: tuple[str, ...] = (
-    "결정",
-    "합의",
-    "확정",
-    "결론",
     "decided",
     "agreed",
     "confirm",
     "approved",
+    "concluded",
+    "결정",
+    "합의",
+    "확정",
+    "결론",
     "決定",
     "合意",
     "决定",
+    "décidé",
+    "acordado",
+    "entschieden",
 )
 
 _ACTION_CUES: tuple[str, ...] = (
-    "할 일",
-    "진행",
-    "준비",
-    "공유",
-    "보내",
-    "작성",
-    "확인해",
     "todo",
     "action",
     "follow up",
     "will ",
     "need to",
+    "prepare",
+    "send",
+    "할 일",
+    "진행",
+    "준비",
+    "공유",
+    "작성",
     "担当",
     "対応",
     "负责",
@@ -56,7 +55,7 @@ _ACTION_CUES: tuple[str, ...] = (
 
 
 class OllamaSummarizer(SummarizerProvider):
-    """로컬 Ollama API 기반 오프라인 미팅 메모 생성기."""
+    """Offline meeting notes generator powered by a local Ollama server."""
 
     def __init__(
         self,
@@ -99,9 +98,9 @@ class OllamaSummarizer(SummarizerProvider):
     ) -> MeetingMemo:
         target = validate_language_code(target_language, allow_auto=False)
         dialogue = format_transcript_for_summary(transcript, translated_segments)
-        default_title = title or "미팅 메모"
+        default_title = title or "Meeting Notes"
         if not dialogue:
-            raise SummarizationError("미팅 메모를 생성할 회의 내용이 비어 있습니다.")
+            raise SummarizationError("Transcript content is empty; cannot generate meeting notes.")
 
         payload = {
             "model": self._model,
@@ -130,15 +129,15 @@ class OllamaSummarizer(SummarizerProvider):
             data = response.json()
         except (httpx.ConnectError, httpx.TimeoutException, ConnectionError, TimeoutError) as exc:
             raise ProviderNotAvailableError(
-                f"로컬 Ollama 서버({self._base_url})에 연결할 수 없습니다: {exc}"
+                f"Cannot reach local Ollama server ({self._base_url}): {exc}"
             ) from exc
         except Exception as exc:
-            raise SummarizationError(f"로컬 Ollama 미팅 메모 생성 실패: {exc}") from exc
+            raise SummarizationError(f"Local Ollama summarization failed: {exc}") from exc
 
         message = data.get("message", {}) if isinstance(data, dict) else {}
         raw_content = str(message.get("content", "")).strip()
         if not raw_content:
-            raise SummarizationError("로컬 Ollama 미팅 메모 응답이 비어 있습니다.")
+            raise SummarizationError("Local Ollama summarization response was empty.")
 
         return parse_memo_json(
             raw_content,
@@ -151,7 +150,7 @@ class OllamaSummarizer(SummarizerProvider):
 
 
 class ExtractiveOfflineSummarizer(SummarizerProvider):
-    """네트워크나 외부 LLM 없이도 항상 동작하는 결정론적 오프라인 추출 요약기."""
+    """Always-available deterministic offline summarizer (zero external dependencies)."""
 
     @property
     def name(self) -> str:
@@ -190,7 +189,7 @@ class ExtractiveOfflineSummarizer(SummarizerProvider):
                     entries.append((None, line.strip()))
 
         if not entries:
-            raise SummarizationError("미팅 메모를 생성할 회의 내용이 비어 있습니다.")
+            raise SummarizationError("Transcript content is empty; cannot generate meeting notes.")
 
         key_points: list[str] = []
         decisions: list[str] = []
@@ -209,10 +208,10 @@ class ExtractiveOfflineSummarizer(SummarizerProvider):
         summary_sentences = [text for _, text in entries[:3]]
         summary = " ".join(summary_sentences)
         if len(entries) > 3:
-            summary = f"{summary} (총 {len(entries)}개 발화 기록 기반 오프라인 요약)"
+            summary = f"{summary} (offline extractive summary from {len(entries)} segments)"
 
         return MeetingMemo(
-            title=title or "미팅 메모 (오프라인 추출)",
+            title=title or "Meeting Notes (Offline Extractive)",
             summary=summary,
             key_points=key_points,
             decisions=decisions,

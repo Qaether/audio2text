@@ -1,8 +1,4 @@
-"""로컬 웹 UI 및 REST/WebSocket API 서버 (FastAPI 기반).
-
-오프라인 환경에서도 100% 동작하며, 파일 변환(Phase 1), 실시간 회의 캡처·번역·미팅 메모(Phase 2),
-런타임 모델 선택 설정(Settings)을 단일 로컬 웹 앱으로 통합 제공합니다.
-"""
+"""Local Web UI and REST/WebSocket API server powered by FastAPI."""
 
 from __future__ import annotations
 
@@ -22,6 +18,7 @@ from pydantic import BaseModel, Field
 from audio2text.config import (
     DEFAULT_SOURCE_LANGUAGE_PRESETS,
     DEFAULT_TARGET_LANGUAGE,
+    DEFAULT_TARGET_LANGUAGE_PRESETS,
     TranscribeConfig,
     validate_language_code,
 )
@@ -67,7 +64,7 @@ class MeetingStartRequest(BaseModel):
     prefer: str | None = None
     local_model: str | None = None
     enable_translation: bool = True
-    title: str = "실시간 회의"
+    title: str = "Live Meeting"
     mic_device: int | str | None = None
     loopback_device: int | str | None = None
 
@@ -103,7 +100,7 @@ def create_app(
     summarizer_factory: Callable[..., SummarizerProvider] | None = None,
     capture_factory: Callable[..., AudioCaptureBackend] | None = None,
 ) -> FastAPI:
-    """의존성 주입을 지원하는 FastAPI 로컬 웹 앱 인스턴스를 생성합니다."""
+    """Create a FastAPI local web application with dependency injection support."""
     resolved_settings_store = settings_store or SettingsStore(env_dir=env_dir)
     resolved_stt_factory = stt_factory or (
         lambda cfg, cb: create_stt_provider(cfg, on_fallback=cb)
@@ -146,7 +143,7 @@ def create_app(
     async def index() -> FileResponse:
         index_file = _STATIC_DIR / "index.html"
         if not index_file.is_file():
-            raise HTTPException(status_code=404, detail="웹 UI 정적 파일을 찾을 수 없습니다.")
+            raise HTTPException(status_code=404, detail="Web UI static assets not found.")
         return FileResponse(index_file)
 
     @app.get("/api/health")
@@ -158,6 +155,7 @@ def create_app(
             "platform": sys.platform,
             "mode_default": settings.mode,
             "source_language_presets": list(DEFAULT_SOURCE_LANGUAGE_PRESETS),
+            "target_language_presets": list(DEFAULT_TARGET_LANGUAGE_PRESETS),
             "target_language_default": settings.target_language,
             "openai_configured": bool(cfg.openai_api_key),
             "meeting_active": session_manager.is_active,
@@ -249,7 +247,7 @@ def create_app(
         title: str | None = Form(None),
     ) -> dict[str, Any]:
         if not file.filename:
-            raise HTTPException(status_code=400, detail="업로드할 오디오 파일을 선택하세요.")
+            raise HTTPException(status_code=400, detail="Please select an audio file to upload.")
 
         suffix = Path(file.filename).suffix or ".wav"
         notices: list[str] = []
@@ -277,7 +275,7 @@ def create_app(
 
             raw_bytes = await file.read()
             if not raw_bytes:
-                raise HTTPException(status_code=400, detail="업로드된 파일이 비어 있습니다.")
+                raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
             def _run_pipeline() -> dict[str, Any]:
                 with tempfile.TemporaryDirectory(prefix="audio2text_upload_") as tmp_dir:
@@ -318,7 +316,7 @@ def create_app(
                     memo = summarizer.summarize(
                         transcript,
                         target_language=norm_target,
-                        title=title or Path(file.filename or "미팅 메모").stem,
+                        title=title or Path(file.filename or "Meeting Notes").stem,
                         translated_segments=translated_objs,
                     )
                     memo_dict = memo.to_dict()
@@ -343,7 +341,7 @@ def create_app(
         except Audio2TextError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"파일 변환 중 서버 오류: {exc}") from exc
+            raise HTTPException(status_code=500, detail=f"Server error during transcription: {exc}") from exc
 
     @app.post("/api/translate")
     async def translate_text_api(req: TranslateRequest) -> dict[str, Any]:

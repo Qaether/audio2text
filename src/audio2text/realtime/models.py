@@ -1,4 +1,4 @@
-"""실시간 오디오 캡처 및 스트리밍 전용 데이터 모델."""
+"""Data models for real-time audio capture and streaming."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ AudioChannel = Literal["me", "remote", "mixed"]
 
 @dataclass(slots=True)
 class AudioDeviceInfo:
-    """탐색된 시스템 오디오 입력/루프백 장치 정보."""
+    """Discovered system audio input or loopback device."""
 
     id: str
     name: str
@@ -38,7 +38,7 @@ class AudioDeviceInfo:
 
 @dataclass(slots=True)
 class RealtimeAudioChunk:
-    """실시간 캡처 장치에서 수신된 단일 PCM 오디오 프레임."""
+    """Single PCM audio frame received from a live capture device."""
 
     samples: np.ndarray
     sample_rate: int
@@ -47,7 +47,7 @@ class RealtimeAudioChunk:
 
     def __post_init__(self) -> None:
         if self.sample_rate <= 0:
-            raise ValueError(f"샘플레이트는 양수여야 합니다: {self.sample_rate}")
+            raise ValueError(f"Sample rate must be positive: {self.sample_rate}")
         self.samples = np.asarray(self.samples, dtype=np.float32).reshape(-1)
 
     @property
@@ -57,7 +57,7 @@ class RealtimeAudioChunk:
 
 @dataclass(slots=True)
 class RealtimeTranscriptEvent:
-    """실시간 STT 결과 이벤트 (채널 및 타임스탬프 포함)."""
+    """Real-time STT result event with channel and timestamp metadata."""
 
     segment: TranscriptSegment
     channel: AudioChannel

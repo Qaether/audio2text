@@ -1,4 +1,4 @@
-"""미팅 메모 생성 프로바이더 추상 인터페이스 및 공통 유틸리티."""
+"""Abstract interface and JSON parsing helpers for meeting notes summarizers."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ def format_transcript_for_summary(
     transcript: TranscriptResult,
     translated_segments: list[TranslatedSegment] | None = None,
 ) -> str:
-    """STT 결과(또는 번역된 세그먼트 목록)를 요약 입력용 대화 로그 문자열로 변환합니다."""
+    """Format a transcript (or translated segments) as a dialogue log for summarization."""
     lines: list[str] = []
     if translated_segments:
         for item in translated_segments:
@@ -45,7 +45,7 @@ def parse_memo_json(
     model: str,
     duration: float,
 ) -> MeetingMemo:
-    """LLM이 반환한 JSON 문자열을 MeetingMemo 데이터 모델로 안전하게 파싱합니다."""
+    """Safely parse LLM JSON output into a MeetingMemo instance."""
     cleaned = raw_json.strip()
     if cleaned.startswith("```"):
         cleaned = cleaned.strip("`")
@@ -55,10 +55,10 @@ def parse_memo_json(
     try:
         payload: dict[str, Any] = json.loads(cleaned)
     except json.JSONDecodeError as exc:
-        raise SummarizationError(f"미팅 메모 JSON 응답 파싱에 실패했습니다: {exc}") from exc
+        raise SummarizationError(f"Failed to parse meeting notes JSON response: {exc}") from exc
 
     if not isinstance(payload, dict):
-        raise SummarizationError("미팅 메모 응답이 JSON 객체 형식이 아닙니다.")
+        raise SummarizationError("Meeting notes response is not a JSON object.")
 
     raw_actions = payload.get("action_items", [])
     action_items: list[ActionItem] = []
@@ -95,21 +95,21 @@ def parse_memo_json(
 
 
 class SummarizerProvider(ABC):
-    """미팅 메모 생성 프로바이더 추상 기반 클래스."""
+    """Abstract base class for meeting notes summarizers."""
 
     @property
     @abstractmethod
     def name(self) -> str:
-        """프로바이더 식별자."""
+        """Provider identifier."""
 
     @property
     @abstractmethod
     def model_name(self) -> str:
-        """사용 중인 모델 이름."""
+        """Active model name."""
 
     @abstractmethod
     def is_available(self) -> bool:
-        """현재 환경에서 이 요약 프로바이더를 실행할 수 있는지 여부."""
+        """Return True if this provider can run in the current environment."""
 
     @abstractmethod
     def summarize(
@@ -120,4 +120,4 @@ class SummarizerProvider(ABC):
         title: str | None = None,
         translated_segments: list[TranslatedSegment] | None = None,
     ) -> MeetingMemo:
-        """회의 전사본을 구조화된 미팅 메모(MeetingMemo)로 요약합니다."""
+        """Summarize a meeting transcript into structured MeetingMemo notes."""

@@ -1,9 +1,4 @@
-"""macOS 전용 실시간 오디오 캡처 어댑터.
-
-- 마이크 입력(channel="me"): sounddevice 기본 캡처
-- 시스템 오디오 캡처(channel="remote"): BlackHole / Loopback 등 가상 오디오 입력 장치를
-  자동 탐색해 캡처하며, 미설치 시 명확한 안내 오류를 발생시킵니다.
-"""
+"""macOS virtual audio adapter for system loopback capture (BlackHole / Loopback)."""
 
 from __future__ import annotations
 
@@ -22,7 +17,7 @@ _MACOS_VIRTUAL_AUDIO_HINTS: tuple[str, ...] = (
 
 
 class MacOSLoopbackCapture(AudioCaptureBackend):
-    """macOS 가상 오디오 드라이버(BlackHole 등) 기반 시스템 오디오 캡처 백엔드."""
+    """System audio loopback capture backend for macOS using virtual audio devices."""
 
     def __init__(
         self,
@@ -67,8 +62,8 @@ class MacOSLoopbackCapture(AudioCaptureBackend):
             virtual_devices = self.list_devices()
             if not virtual_devices:
                 raise AudioCaptureError(
-                    "macOS에서 시스템 오디오를 캡처하려면 BlackHole 같은 가상 오디오 드라이버를 "
-                    "설치하거나 --device 옵션으로 가상 입력 장치를 지정하세요."
+                    "To capture system audio on macOS, install a virtual audio driver such as "
+                    "BlackHole (`brew install blackhole-2ch`) or pass a virtual input device."
                 )
             target_device = int(virtual_devices[0].id)
 

@@ -1,4 +1,4 @@
-"""OpenAI Chat Completions 기반 클라우드 번역 프로바이더."""
+"""OpenAI Chat Completions cloud translation provider."""
 
 from __future__ import annotations
 
@@ -11,13 +11,13 @@ from audio2text.translator.models import TranslationResult
 
 
 def _supports_temperature(model: str) -> bool:
-    """GPT-5/6 및 o-시리즈 추론 계열은 temperature 파라미터를 생략합니다."""
+    """Omit temperature for GPT-5/6 and o-series reasoning families."""
     lower = model.strip().lower()
     return not lower.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4"))
 
 
 def _low_latency_reasoning_effort(model: str) -> str | None:
-    """실시간 번역 지연을 최소화하기 위해 GPT-5.4+/6 계열에 저지연 reasoning_effort를 적용합니다."""
+    """Use minimal/none reasoning effort for low-latency real-time translation."""
     lower = model.strip().lower()
     if lower.startswith(("gpt-5.4", "gpt-6")):
         return "none"
@@ -27,7 +27,7 @@ def _low_latency_reasoning_effort(model: str) -> str | None:
 
 
 class OpenAITranslator(TranslationProvider):
-    """OpenAI API 기반 실시간·배치 텍스트 번역기."""
+    """Real-time and batch text translator powered by OpenAI."""
 
     def __init__(
         self,
@@ -67,12 +67,12 @@ class OpenAITranslator(TranslationProvider):
             return self._client
         if not self._api_key:
             raise ProviderNotAvailableError(
-                "번역을 위한 OPENAI_API_KEY가 설정되어 있지 않습니다."
+                "OPENAI_API_KEY is not set for translation."
             )
         try:
             from openai import OpenAI
         except ImportError as exc:
-            raise ProviderNotAvailableError("'openai' 패키지가 설치되어 있지 않습니다.") from exc
+            raise ProviderNotAvailableError("'openai' package is not installed.") from exc
 
         self._client = OpenAI(api_key=self._api_key, timeout=self._timeout)
         return self._client
@@ -150,23 +150,24 @@ class OpenAITranslator(TranslationProvider):
             except bad_request_error:
                 if "reasoning_effort" not in req_kwargs:
                     raise
-                # 특정 스냅샷이 reasoning_effort 값을 지원하지 않으면 파라미터 없이 안전 재시도
                 req_kwargs.pop("reasoning_effort", None)
                 response = client.chat.completions.create(**req_kwargs)
             content = response.choices[0].message.content if response.choices else ""
             translated = str(content or "").strip()
             if not translated:
-                raise TranslationError("OpenAI 번역 응답이 비어 있습니다.")
+                raise TranslationError("OpenAI translation response was empty.")
         except conn_errors as exc:
-            raise ProviderNotAvailableError(f"OpenAI 번역 API 연결 실패(오프라인/인증): {exc}") from exc
+            raise ProviderNotAvailableError(
+                f"OpenAI translation API connection/authentication failed: {exc}"
+            ) from exc
         except api_errors as exc:
-            raise TranslationError(f"OpenAI 번역 API 호출 오류: {exc}") from exc
+            raise TranslationError(f"OpenAI translation API error: {exc}") from exc
         except (ProviderNotAvailableError, TranslationError):
             raise
         except (ConnectionError, TimeoutError) as exc:
-            raise ProviderNotAvailableError(f"네트워크 연결 실패: {exc}") from exc
+            raise ProviderNotAvailableError(f"Network connection failed: {exc}") from exc
         except Exception as exc:
-            raise TranslationError(f"OpenAI 번역 처리 중 오류가 발생했습니다: {exc}") from exc
+            raise TranslationError(f"OpenAI translation failed: {exc}") from exc
 
         return TranslationResult(
             source_text=cleaned,

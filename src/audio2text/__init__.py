@@ -1,12 +1,14 @@
-"""audio2text 공개 패키지 인터페이스.
+"""Public package interface for audio2text.
 
-각 하위 모듈(`audio`, `providers`, `formatters`, `realtime`, `translator`,
-`summarizer`, `web`, `desktop`)은 독립적으로 import해 단독 사용할 수 있습니다.
+Every subpackage (`audio`, `providers`, `formatters`, `realtime`, `translator`,
+`summarizer`, `settings_store`, `web`, `desktop`) can be imported and used standalone.
 """
 
 from audio2text.config import (
     DEFAULT_SOURCE_LANGUAGE_PRESETS,
     DEFAULT_TARGET_LANGUAGE,
+    DEFAULT_TARGET_LANGUAGE_PRESETS,
+    LANGUAGE_LABELS,
     TranscribeConfig,
     validate_language_code,
 )
@@ -42,7 +44,9 @@ __all__ = [
     "ConfigError",
     "DEFAULT_SOURCE_LANGUAGE_PRESETS",
     "DEFAULT_TARGET_LANGUAGE",
+    "DEFAULT_TARGET_LANGUAGE_PRESETS",
     "ExportError",
+    "LANGUAGE_LABELS",
     "OfflineFallbackError",
     "ProviderError",
     "ProviderExecutionError",

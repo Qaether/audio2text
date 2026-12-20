@@ -1,8 +1,4 @@
-"""긴 오디오 및 용량 제한(예: OpenAI 25MB) 대응 자동 오디오 청커 모듈.
-
-오디오 길이나 용량이 기준을 초과하면 저에너지(무음에 가까운) 경계를 우선 탐색해
-단어가 잘리지 않도록 안전하게 WAV 청크로 분할합니다.
-"""
+"""Silence-aware audio chunker for long recordings and upload size limits (e.g. 25 MB)."""
 
 from __future__ import annotations
 
@@ -19,7 +15,7 @@ from audio2text.models import AudioChunk, AudioInfo
 
 
 class AudioChunker:
-    """독립 사용 가능한 오디오 분할기."""
+    """Standalone audio file splitter."""
 
     def __init__(
         self,
@@ -32,12 +28,12 @@ class AudioChunker:
     ) -> None:
         if chunk_duration_seconds <= 0:
             raise AudioChunkError(
-                f"chunk_duration_seconds는 양수여야 합니다: {chunk_duration_seconds}"
+                f"chunk_duration_seconds must be positive: {chunk_duration_seconds}"
             )
         if max_chunk_bytes <= 4096:
-            raise AudioChunkError(f"max_chunk_bytes가 너무 작습니다: {max_chunk_bytes}")
+            raise AudioChunkError(f"max_chunk_bytes is too small: {max_chunk_bytes}")
         if sample_rate <= 0:
-            raise AudioChunkError(f"sample_rate는 양수여야 합니다: {sample_rate}")
+            raise AudioChunkError(f"sample_rate must be positive: {sample_rate}")
 
         self.chunk_duration_seconds = chunk_duration_seconds
         self.max_chunk_bytes = max_chunk_bytes
@@ -46,14 +42,13 @@ class AudioChunker:
         self.loader = loader or AudioLoader(target_sample_rate=sample_rate)
 
     def needs_chunking(self, audio_info: AudioInfo) -> bool:
-        """오디오가 분할 기준(용량 또는 길이)을 초과하는지 판별합니다."""
+        """Return True if the file exceeds configured size or duration limits."""
         return (
             audio_info.size_bytes > self.max_chunk_bytes
             or audio_info.duration > self.chunk_duration_seconds
         )
 
     def _effective_max_samples(self) -> int:
-        # 16-bit mono PCM WAV 기준: 초당 sample_rate * 2 바이트 (+ 헤더 여유 1024B)
         bytes_per_second = self.sample_rate * 2
         max_seconds_by_size = (self.max_chunk_bytes - 1024) / float(bytes_per_second)
         effective_seconds = min(self.chunk_duration_seconds, max_seconds_by_size)
@@ -65,13 +60,13 @@ class AudioChunker:
         start_idx: int,
         target_end_idx: int,
     ) -> int:
-        """분할 경계 직전 구간(최대 청크 길이의 25% 이내)에서 에너지가 가장 낮은 지점을 탐색합니다."""
+        """Locate the lowest-energy split boundary within the trailing 25% of a chunk."""
         chunk_len = target_end_idx - start_idx
         window_samples = min(
             int(self.silence_search_window_seconds * self.sample_rate),
             chunk_len // 4,
         )
-        frame_size = max(1, int(0.05 * self.sample_rate))  # 50ms 단위 RMS
+        frame_size = max(1, int(0.05 * self.sample_rate))
 
         search_start = max(start_idx + frame_size, target_end_idx - window_samples)
         if target_end_idx - search_start < frame_size * 2:
@@ -92,17 +87,17 @@ class AudioChunker:
         source_path: str | Path,
         output_dir: str | Path,
     ) -> list[AudioChunk]:
-        """오디오 파일을 하나 이상의 WAV 청크 파일로 분할합니다."""
+        """Split an audio file into one or more WAV chunks."""
         dest_dir = Path(output_dir)
         try:
             dest_dir.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
-            raise AudioChunkError(f"청크 출력 디렉터리를 생성하지 못했습니다: {dest_dir}") from exc
+            raise AudioChunkError(f"Failed to create chunk output directory: {dest_dir}") from exc
 
         try:
             samples, _ = self.loader.load_pcm(source_path, sample_rate=self.sample_rate)
         except AudioLoadError as exc:
-            raise AudioChunkError(f"청킹을 위한 오디오 로드에 실패했습니다: {exc}") from exc
+            raise AudioChunkError(f"Failed to load audio for chunking: {exc}") from exc
 
         total_samples = samples.size
         max_samples = self._effective_max_samples()
@@ -130,7 +125,7 @@ class AudioChunker:
                     sample_rate=self.sample_rate,
                 )
             except AudioLoadError as exc:
-                raise AudioChunkError(f"청크 파일 저장에 실패했습니다({chunk_path}): {exc}") from exc
+                raise AudioChunkError(f"Failed to write chunk file ({chunk_path}): {exc}") from exc
 
             chunks.append(
                 AudioChunk(
@@ -145,16 +140,16 @@ class AudioChunker:
             chunk_index += 1
 
         if not chunks:
-            raise AudioChunkError(f"생성된 오디오 청크가 없습니다: {source_path}")
+            raise AudioChunkError(f"No audio chunks produced for: {source_path}")
         return chunks
 
     @contextmanager
     def split_temp(self, source_path: str | Path) -> Iterator[list[AudioChunk]]:
-        """임시 디렉터리에 청크를 생성하고 컨텍스트 종료 시 자동 정리합니다."""
+        """Split chunks into a temporary directory that cleans up automatically on exit."""
         try:
             with tempfile.TemporaryDirectory(prefix="audio2text_chunks_") as tmp_dir:
                 yield self.split_file(source_path, tmp_dir)
         except AudioChunkError:
             raise
         except OSError as exc:
-            raise AudioChunkError(f"임시 청크 디렉터리 처리 중 오류가 발생했습니다: {exc}") from exc
+            raise AudioChunkError(f"Temporary chunk directory error: {exc}") from exc

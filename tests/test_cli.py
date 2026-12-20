@@ -86,4 +86,4 @@ def test_cli_returns_error_code_on_missing_file(
 ) -> None:
     exit_code = cli.main([str(tmp_path / "nonexistent.wav"), "--mode", "local"])
     assert exit_code == 1
-    assert "[오류]" in capsys.readouterr().err
+    assert "[Error]" in capsys.readouterr().err

@@ -1,9 +1,4 @@
-"""Windows 전용 실시간 오디오 캡처 백엔드.
-
-- 마이크 입력(channel="me"): sounddevice 기반 캡처
-- 시스템 오디오 루프백(channel="remote"): pyaudiowpatch WASAPI Loopback 기반 캡처
-  (별도의 가상 케이블 설치 없이 Zoom/Teams/Meet 스피커 출력을 직접 캡처)
-"""
+"""Windows real-time audio capture backends (sounddevice mic + WASAPI loopback)."""
 
 from __future__ import annotations
 
@@ -19,7 +14,7 @@ from audio2text.realtime.models import AudioChannel, AudioDeviceInfo, RealtimeAu
 
 
 class SoundDeviceMicCapture(AudioCaptureBackend):
-    """크로스플랫폼(Windows/macOS) sounddevice 기반 마이크 입력 캡처 백엔드."""
+    """Cross-platform microphone capture backend using sounddevice."""
 
     def __init__(
         self,
@@ -30,7 +25,7 @@ class SoundDeviceMicCapture(AudioCaptureBackend):
         channel: AudioChannel = "me",
     ) -> None:
         if sample_rate <= 0:
-            raise AudioCaptureError(f"샘플레이트는 양수여야 합니다: {sample_rate}")
+            raise AudioCaptureError(f"Sample rate must be positive: {sample_rate}")
         self._device = device
         self._sample_rate = sample_rate
         self._block_size = max(1, int(sample_rate * block_duration_seconds))
@@ -48,14 +43,14 @@ class SoundDeviceMicCapture(AudioCaptureBackend):
             import sounddevice as sd
         except ImportError as exc:
             raise AudioCaptureError(
-                "마이크 캡처에 필요한 'sounddevice' 패키지가 설치되어 있지 않습니다."
+                "'sounddevice' is not installed for microphone capture."
             ) from exc
 
         try:
             raw_devices = sd.query_devices()
             default_in = sd.default.device[0] if isinstance(sd.default.device, (list, tuple)) else None
         except Exception as exc:
-            raise AudioCaptureError(f"오디오 입력 장치 목록 조회에 실패했습니다: {exc}") from exc
+            raise AudioCaptureError(f"Failed to query audio input devices: {exc}") from exc
 
         result: list[AudioDeviceInfo] = []
         for idx, dev in enumerate(raw_devices):
@@ -82,7 +77,7 @@ class SoundDeviceMicCapture(AudioCaptureBackend):
             import sounddevice as sd
         except ImportError as exc:
             raise AudioCaptureError(
-                "마이크 캡처에 필요한 'sounddevice' 패키지가 설치되어 있지 않습니다."
+                "'sounddevice' is not installed for microphone capture."
             ) from exc
 
         self._start_time = time.monotonic()
@@ -113,7 +108,7 @@ class SoundDeviceMicCapture(AudioCaptureBackend):
         except Exception as exc:
             self._running = False
             self._stream = None
-            raise AudioCaptureError(f"마이크 캡처 스트림 시작에 실패했습니다: {exc}") from exc
+            raise AudioCaptureError(f"Failed to start microphone capture stream: {exc}") from exc
 
     def stop(self) -> None:
         self._running = False
@@ -122,13 +117,13 @@ class SoundDeviceMicCapture(AudioCaptureBackend):
                 self._stream.stop()
                 self._stream.close()
             except Exception as exc:
-                raise AudioCaptureError(f"마이크 스트림 종료 중 오류가 발생했습니다: {exc}") from exc
+                raise AudioCaptureError(f"Error closing microphone stream: {exc}") from exc
             finally:
                 self._stream = None
 
 
 class WindowsWASAPILoopbackCapture(AudioCaptureBackend):
-    """Windows WASAPI Loopback 기반 시스템 스피커 오디오 캡처 백엔드."""
+    """Windows WASAPI Loopback system audio capture backend (no virtual cable required)."""
 
     def __init__(
         self,
@@ -155,7 +150,7 @@ class WindowsWASAPILoopbackCapture(AudioCaptureBackend):
             return pyaudio
         except ImportError as exc:
             raise AudioCaptureError(
-                "Windows 시스템 오디오 캡처에 필요한 'pyaudiowpatch' 패키지가 설치되어 있지 않습니다."
+                "'pyaudiowpatch' is not installed for Windows system audio capture."
             ) from exc
 
     def list_devices(self) -> list[AudioDeviceInfo]:
@@ -177,7 +172,7 @@ class WindowsWASAPILoopbackCapture(AudioCaptureBackend):
                 )
             return devices
         except Exception as exc:
-            raise AudioCaptureError(f"Windows WASAPI 루프백 장치 조회에 실패했습니다: {exc}") from exc
+            raise AudioCaptureError(f"Failed to list Windows WASAPI loopback devices: {exc}") from exc
         finally:
             p.terminate()
 
@@ -187,11 +182,11 @@ class WindowsWASAPILoopbackCapture(AudioCaptureBackend):
             for dev in p.get_loopback_device_info_generator():
                 if str(dev["index"]) == target or target.lower() in str(dev.get("name", "")).lower():
                     return dict(dev)
-            raise AudioCaptureError(f"지정한 WASAPI 루프백 장치를 찾지 못했습니다: {self._device}")
+            raise AudioCaptureError(f"Requested WASAPI loopback device not found: {self._device}")
 
         default_speakers = p.get_default_wasapi_loopback()
         if not default_speakers:
-            raise AudioCaptureError("기본 Windows WASAPI 루프백 장치를 찾지 못했습니다.")
+            raise AudioCaptureError("Default Windows WASAPI loopback device not found.")
         return dict(default_speakers)
 
     def start(self, callback: ChunkCallback) -> None:
@@ -218,7 +213,7 @@ class WindowsWASAPILoopbackCapture(AudioCaptureBackend):
             raise
         except Exception as exc:
             p.terminate()
-            raise AudioCaptureError(f"WASAPI 루프백 스트림 열기에 실패했습니다: {exc}") from exc
+            raise AudioCaptureError(f"Failed to open WASAPI loopback stream: {exc}") from exc
 
         self._stop_event.clear()
         self._running = True

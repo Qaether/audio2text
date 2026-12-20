@@ -1,4 +1,4 @@
-# 크로스플랫폼(Windows + macOS) 줄바꿈 일관성 유지
+# Cross-platform line endings (Windows + macOS)
 *.sh text eol=lf
 *.ps1 text eol=crlf
 *.vbs text eol=crlf

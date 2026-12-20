@@ -1,7 +1,7 @@
-"""하이브리드 STT 라우터 및 프로바이더 팩토리 모듈.
+"""Hybrid STT router and provider factory.
 
-온라인(클라우드)과 오프라인(로컬) 프로바이더를 조합해 주 프로바이더가
-이용 불가하거나 네트워크 오류로 실패할 경우 자동으로 폴백 프로바이더로 전환합니다.
+Combines primary and fallback providers so unavailable or offline primary calls
+seamlessly fail over to the fallback engine.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 
 class HybridSTTProvider(STTProvider):
-    """주 프로바이더 실패 시 폴백 프로바이더로 자동 전환하는 하이브리드 STT 라우터."""
+    """Hybrid STT router that falls back automatically when the primary provider fails."""
 
     def __init__(
         self,
@@ -53,12 +53,12 @@ class HybridSTTProvider(STTProvider):
         return self._primary.is_available() or self._fallback.is_available()
 
     def _notify_fallback(self, reason: str, error: Exception | None) -> None:
-        logger.warning("STT 폴백 전환 (%s -> %s): %s", self._primary.name, self._fallback.name, reason)
+        logger.warning("STT fallback (%s -> %s): %s", self._primary.name, self._fallback.name, reason)
         if self._on_fallback is not None:
             try:
                 self._on_fallback(reason, error)
             except Exception:
-                logger.exception("on_fallback 콜백 실행 중 오류 발생")
+                logger.exception("Error in on_fallback callback")
 
     def _execute_with_fallback(
         self,
@@ -74,16 +74,16 @@ class HybridSTTProvider(STTProvider):
                 self._notify_fallback(str(exc), exc)
         else:
             primary_error = ProviderNotAvailableError(
-                f"주 프로바이더({self._primary.name})를 현재 사용할 수 없습니다."
+                f"Primary STT provider ({self._primary.name}) is currently unavailable."
             )
             self._notify_fallback(str(primary_error), primary_error)
 
         if not self._fallback.is_available():
             fallback_error = ProviderNotAvailableError(
-                f"폴백 프로바이더({self._fallback.name})도 사용할 수 없습니다."
+                f"Fallback STT provider ({self._fallback.name}) is also unavailable."
             )
             raise OfflineFallbackError(
-                f"주 프로바이더({self._primary.name})와 폴백 프로바이더({self._fallback.name}) 모두 실행할 수 없습니다.",
+                f"Both primary ({self._primary.name}) and fallback ({self._fallback.name}) STT providers are unavailable.",
                 primary_error=primary_error,
                 fallback_error=fallback_error,
             ) from fallback_error
@@ -92,7 +92,7 @@ class HybridSTTProvider(STTProvider):
             return runner(self._fallback)
         except ProviderError as exc:
             raise OfflineFallbackError(
-                f"주 프로바이더({self._primary.name}) 실패 후 폴백({self._fallback.name})도 실패했습니다: {exc}",
+                f"Primary ({self._primary.name}) and fallback ({self._fallback.name}) STT providers failed: {exc}",
                 primary_error=primary_error,
                 fallback_error=exc,
             ) from exc
@@ -135,7 +135,7 @@ def create_stt_provider(
     *,
     on_fallback: Callable[[str, Exception | None], None] | None = None,
 ) -> STTProvider:
-    """설정에 따라 독립 STT 프로바이더(local / openai / hybrid)를 생성합니다."""
+    """Create a standalone or hybrid STT provider according to configuration."""
     local_provider = LocalWhisperProvider(
         model_size=config.local_model,
         device=config.local_device,
@@ -160,4 +160,4 @@ def create_stt_provider(
             return HybridSTTProvider(local_provider, openai_provider, on_fallback=on_fallback)
         return HybridSTTProvider(openai_provider, local_provider, on_fallback=on_fallback)
 
-    raise ConfigError(f"지원하지 않는 실행 모드입니다: {config.mode}")
+    raise ConfigError(f"Unsupported execution mode: {config.mode}")

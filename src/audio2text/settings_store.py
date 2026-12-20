@@ -1,8 +1,8 @@
-"""독립 런타임 설정 저장·조회·검증 모듈 (Settings Store).
+"""Standalone runtime settings persistence, validation, and model discovery module.
 
-API 키 등 민감 정보는 절대 저장/노출하지 않고, 모델 선택·언어·실행 모드·VAD 지연 등
-비민감 런타임 설정만 로컬 JSON 파일에 영구 저장합니다.
-프로젝트 외부에서도 단독으로 import해 재사용할 수 있습니다.
+Never stores or exposes secrets (such as API keys). Persists only non-sensitive
+runtime preferences (selected models, languages, execution mode, VAD tuning) to a
+local JSON file and can be imported and reused independently.
 """
 
 from __future__ import annotations
@@ -19,6 +19,8 @@ import httpx
 from audio2text.config import (
     DEFAULT_SOURCE_LANGUAGE_PRESETS,
     DEFAULT_TARGET_LANGUAGE,
+    DEFAULT_TARGET_LANGUAGE_PRESETS,
+    LANGUAGE_LABELS,
     PreferProvider,
     ProviderMode,
     TranscribeConfig,
@@ -27,7 +29,7 @@ from audio2text.config import (
 )
 from audio2text.exceptions import ConfigError
 
-# 추천 모델 프리셋 (오프라인/폴백 및 추천 그룹용 — 온라인 시 OpenAI 계정 전체 모델도 자동 병합)
+# Recommended presets (merged with live OpenAI / Ollama models when available)
 OPENAI_STT_MODEL_PRESETS: tuple[str, ...] = (
     "gpt-transcribe",
     "gpt-live-transcribe",
@@ -99,7 +101,7 @@ _DEFAULT_SETTINGS_FILENAME = ".audio2text_settings.json"
 
 def _validate_non_empty(value: str, field_name: str) -> str:
     if not isinstance(value, str) or not value.strip():
-        raise ConfigError(f"{field_name}은(는) 비어 있을 수 없습니다.")
+        raise ConfigError(f"{field_name} cannot be empty.")
     return value.strip()
 
 
@@ -107,13 +109,13 @@ def _validate_http_url(url: str, field_name: str) -> str:
     cleaned = _validate_non_empty(url, field_name).rstrip("/")
     parsed = urlparse(cleaned)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise ConfigError(f"{field_name}은(는) 유효한 http/https URL이어야 합니다: '{url}'")
+        raise ConfigError(f"{field_name} must be a valid http/https URL: '{url}'")
     return cleaned
 
 
 @dataclass(slots=True)
 class AppSettings:
-    """UI·CLI·파이프라인에서 공유하는 비민감 런타임 모델/동작 설정."""
+    """Non-sensitive runtime model and execution preferences shared across UI and pipelines."""
 
     mode: ProviderMode = "auto"
     prefer: PreferProvider = "openai"
@@ -132,34 +134,34 @@ class AppSettings:
 
     def __post_init__(self) -> None:
         if self.mode not in _VALID_MODES:
-            raise ConfigError(f"지원하지 않는 실행 모드입니다: '{self.mode}'")
+            raise ConfigError(f"Unsupported execution mode: '{self.mode}'")
         if self.prefer not in _VALID_PREFER:
-            raise ConfigError(f"지원하지 않는 우선 프로바이더입니다: '{self.prefer}'")
+            raise ConfigError(f"Unsupported preferred provider: '{self.prefer}'")
 
         self.source_language = validate_language_code(self.source_language, allow_auto=True)
         self.target_language = validate_language_code(self.target_language, allow_auto=False)
-        self.openai_stt_model = _validate_non_empty(self.openai_stt_model, "OpenAI STT 모델")
+        self.openai_stt_model = _validate_non_empty(self.openai_stt_model, "OpenAI STT model")
         self.openai_translate_model = _validate_non_empty(
-            self.openai_translate_model, "OpenAI 번역 모델"
+            self.openai_translate_model, "OpenAI translation model"
         )
         self.openai_summary_model = _validate_non_empty(
-            self.openai_summary_model, "OpenAI 미팅 메모 모델"
+            self.openai_summary_model, "OpenAI meeting notes model"
         )
-        self.local_stt_model = _validate_non_empty(self.local_stt_model, "로컬 STT 모델")
-        self.local_device = _validate_non_empty(self.local_device, "로컬 디바이스")
-        self.local_compute_type = _validate_non_empty(self.local_compute_type, "로컬 연산 타입")
-        self.ollama_base_url = _validate_http_url(self.ollama_base_url, "Ollama 서버 URL")
-        self.ollama_model = _validate_non_empty(self.ollama_model, "Ollama 모델")
+        self.local_stt_model = _validate_non_empty(self.local_stt_model, "Local STT model")
+        self.local_device = _validate_non_empty(self.local_device, "Local device")
+        self.local_compute_type = _validate_non_empty(self.local_compute_type, "Local compute type")
+        self.ollama_base_url = _validate_http_url(self.ollama_base_url, "Ollama server URL")
+        self.ollama_model = _validate_non_empty(self.ollama_model, "Ollama model")
 
         self.vad_silence_seconds = float(self.vad_silence_seconds)
         self.vad_max_utterance_seconds = float(self.vad_max_utterance_seconds)
         if not (0.2 <= self.vad_silence_seconds <= 5.0):
             raise ConfigError(
-                f"무음 감지 시간(vad_silence_seconds)은 0.2~5.0초 범위여야 합니다: {self.vad_silence_seconds}"
+                f"vad_silence_seconds must be between 0.2 and 5.0 seconds: {self.vad_silence_seconds}"
             )
         if not (2.0 <= self.vad_max_utterance_seconds <= 30.0):
             raise ConfigError(
-                f"최대 발화 분할 길이(vad_max_utterance_seconds)는 2.0~30.0초 범위여야 합니다: {self.vad_max_utterance_seconds}"
+                f"vad_max_utterance_seconds must be between 2.0 and 30.0 seconds: {self.vad_max_utterance_seconds}"
             )
 
     def to_dict(self) -> dict[str, Any]:
@@ -182,7 +184,7 @@ class AppSettings:
 
     @classmethod
     def from_env(cls, env_dir: str | Path | None = None) -> AppSettings:
-        """`.env`, `.env.local`, 시스템 환경변수에서 기본 설정을 구성합니다."""
+        """Build default settings from `.env`, `.env.local`, and OS environment."""
         env = load_env_values(env_dir)
 
         def _get(key: str, default: str) -> str:
@@ -196,7 +198,7 @@ class AppSettings:
             try:
                 return float(raw)
             except ValueError as exc:
-                raise ConfigError(f"환경변수 {key}는 숫자여야 합니다: '{raw}'") from exc
+                raise ConfigError(f"Environment variable {key} must be a number: '{raw}'") from exc
 
         chat_fallback = _get("AUDIO2TEXT_OPENAI_CHAT_MODEL", "")
         return cls(
@@ -224,7 +226,7 @@ class AppSettings:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any], *, base: AppSettings | None = None) -> AppSettings:
-        """딕셔너리 패치를 기존 설정(또는 기본값)에 병합해 검증된 새 설정을 반환합니다."""
+        """Merge a partial or full dictionary onto base settings and validate."""
         merged = (base or cls()).to_dict()
         allowed_keys = set(merged.keys())
         for key, value in data.items():
@@ -238,7 +240,7 @@ class AppSettings:
         env_dir: str | Path | None = None,
         **overrides: object,
     ) -> TranscribeConfig:
-        """현재 Settings와 환경변수 API 키를 결합해 TranscribeConfig를 생성합니다."""
+        """Combine current AppSettings with env-injected secrets into a TranscribeConfig."""
         base_kwargs: dict[str, object] = {
             "mode": self.mode,
             "prefer": self.prefer,
@@ -254,9 +256,9 @@ class AppSettings:
 
 
 def discover_ollama_models(base_url: str, *, timeout: float = 1.5) -> list[str]:
-    """로컬 Ollama 서버에 설치된 모델 목록을 안전하게 조회합니다 (미실행 시 빈 목록 반환)."""
+    """Query locally installed Ollama models safely (returns empty list if unreachable)."""
     try:
-        cleaned = _validate_http_url(base_url, "Ollama 서버 URL")
+        cleaned = _validate_http_url(base_url, "Ollama server URL")
         with httpx.Client(timeout=timeout) as client:
             resp = client.get(f"{cleaned}/api/tags")
             if resp.status_code != 200:
@@ -270,7 +272,7 @@ def discover_ollama_models(base_url: str, *, timeout: float = 1.5) -> list[str]:
 
 
 def _model_sort_key(model_id: str) -> tuple[int, int, str]:
-    """최신 세대(gpt-6 -> gpt-5.4 -> gpt-5 -> gpt-4.1 -> gpt-4o)와 짧은 별칭을 우선 정렬합니다."""
+    """Sort newest model generations and canonical aliases first."""
     lower = model_id.lower()
     if lower.startswith("gpt-6"):
         rank = 0
@@ -290,7 +292,6 @@ def _model_sort_key(model_id: str) -> tuple[int, int, str]:
         rank = 6
     else:
         rank = 9
-    # 날짜 스냅샷(-2025-...)보다 짧은 공식 별칭을 앞쪽에 배치
     is_snapshot = 1 if any(token.isdigit() and len(token) == 4 for token in lower.split("-")) else 0
     return (rank, is_snapshot, lower)
 
@@ -301,7 +302,7 @@ def discover_openai_models(
     timeout: float = 3.0,
     http_client: Any | None = None,
 ) -> dict[str, list[str]]:
-    """OpenAI `/v1/models`에서 현재 계정이 사용 가능한 STT 및 채팅 LLM 모델 목록을 조회합니다."""
+    """Fetch available STT and chat LLM models from OpenAI's `/v1/models` endpoint."""
     if not api_key or not api_key.strip():
         return {"stt": [], "chat": []}
 
@@ -349,7 +350,7 @@ def get_model_presets(
     openai_api_key: str | None = None,
     probe_openai: bool = False,
 ) -> dict[str, Any]:
-    """UI에서 선택할 수 있는 추천 모델 프리셋 및 실시간 조회(OpenAI / Ollama) 목록을 반환합니다."""
+    """Return recommended model & language presets plus live OpenAI/Ollama discovery results."""
     installed_ollama = discover_ollama_models(ollama_base_url) if ollama_base_url else []
     merged_ollama: list[str] = list(installed_ollama)
     for preset in OLLAMA_MODEL_PRESETS:
@@ -381,13 +382,14 @@ def get_model_presets(
         "local_stt": list(LOCAL_STT_MODEL_PRESETS),
         "ollama": merged_ollama,
         "ollama_installed": installed_ollama,
-        "source_languages": ["auto", *DEFAULT_SOURCE_LANGUAGE_PRESETS, "ko"],
-        "target_languages": [DEFAULT_TARGET_LANGUAGE, "en", "ja", "zh"],
+        "source_languages": ["auto", *DEFAULT_SOURCE_LANGUAGE_PRESETS],
+        "target_languages": list(DEFAULT_TARGET_LANGUAGE_PRESETS),
+        "language_labels": dict(LANGUAGE_LABELS),
     }
 
 
 class SettingsStore:
-    """스레드 안전한 로컬 JSON 기반 설정 저장소."""
+    """Thread-safe local JSON settings store."""
 
     def __init__(
         self,
@@ -408,7 +410,7 @@ class SettingsStore:
         return self._path
 
     def load(self) -> AppSettings:
-        """환경변수 기본값 위에 저장된 JSON 설정을 덮어써 반환합니다."""
+        """Load environment defaults overlaid with persisted JSON settings."""
         base = AppSettings.from_env(self._env_dir)
         with self._lock:
             if not self._path.is_file():
@@ -416,13 +418,13 @@ class SettingsStore:
             try:
                 raw = json.loads(self._path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError) as exc:
-                raise ConfigError(f"설정 파일을 읽지 못했습니다({self._path}): {exc}") from exc
+                raise ConfigError(f"Failed to read settings file ({self._path}): {exc}") from exc
             if not isinstance(raw, dict):
-                raise ConfigError(f"설정 파일 형식이 올바르지 않습니다({self._path}).")
+                raise ConfigError(f"Invalid settings file format ({self._path}).")
             return AppSettings.from_dict(raw, base=base)
 
     def update(self, patch: dict[str, Any]) -> AppSettings:
-        """일부 또는 전체 설정 필드를 검증·병합한 뒤 디스크에 저장합니다."""
+        """Validate, merge, and persist updated settings."""
         current = self.load()
         updated = AppSettings.from_dict(patch, base=current)
         with self._lock:
@@ -433,15 +435,15 @@ class SettingsStore:
                     encoding="utf-8",
                 )
             except OSError as exc:
-                raise ConfigError(f"설정 파일 저장에 실패했습니다({self._path}): {exc}") from exc
+                raise ConfigError(f"Failed to write settings file ({self._path}): {exc}") from exc
         return updated
 
     def reset(self) -> AppSettings:
-        """저장된 사용자 오버라이드 파일을 삭제하고 환경변수 기본값으로 복원합니다."""
+        """Remove persisted user overrides and restore environment defaults."""
         with self._lock:
             if self._path.is_file():
                 try:
                     self._path.unlink()
                 except OSError as exc:
-                    raise ConfigError(f"설정 파일 초기화에 실패했습니다({self._path}): {exc}") from exc
+                    raise ConfigError(f"Failed to reset settings file ({self._path}): {exc}") from exc
         return AppSettings.from_env(self._env_dir)

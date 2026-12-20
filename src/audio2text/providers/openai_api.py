@@ -1,7 +1,7 @@
-"""클라우드 OpenAI Audio Transcription API 프로바이더.
+"""Cloud OpenAI Audio Transcription API provider.
 
-OpenAI 25MB 업로드 제한과 긴 회의 파일에 대응해 AudioChunker로 자동 분할·전송한 뒤
-청크별 타임스탬프 오프셋을 합산해 단일 TranscriptResult로 병합합니다.
+Automatically splits long or >25 MB audio files using AudioChunker and merges
+chunk timestamps back into a single TranscriptResult.
 """
 
 from __future__ import annotations
@@ -26,7 +26,6 @@ from audio2text.exceptions import (
 from audio2text.models import AudioInfo, TranscriptResult, TranscriptSegment
 from audio2text.providers.base import STTProvider
 
-# OpenAI Audio API가 직접 수신 가능한 확장자 목록
 _OPENAI_NATIVE_EXTENSIONS: frozenset[str] = frozenset(
     {".flac", ".mp3", ".mp4", ".mpeg", ".mpga", ".m4a", ".ogg", ".wav", ".webm"}
 )
@@ -39,7 +38,7 @@ def _extract_attr(obj: Any, key: str, default: Any = None) -> Any:
 
 
 class OpenAIProvider(STTProvider):
-    """OpenAI Audio Transcription API 기반 클라우드 STT 프로바이더."""
+    """Cloud STT provider powered by the OpenAI Audio Transcription API."""
 
     def __init__(
         self,
@@ -90,14 +89,12 @@ class OpenAIProvider(STTProvider):
             return self._client
         if not self._api_key:
             raise ProviderNotAvailableError(
-                "OPENAI_API_KEY가 설정되어 있지 않습니다. .env.local 또는 환경변수를 확인하세요."
+                "OPENAI_API_KEY is not set. Configure it in .env.local or your environment."
             )
         try:
             from openai import OpenAI
         except ImportError as exc:
-            raise ProviderNotAvailableError(
-                "'openai' 패키지가 설치되어 있지 않습니다."
-            ) from exc
+            raise ProviderNotAvailableError("'openai' package is not installed.") from exc
 
         self._client = OpenAI(api_key=self._api_key, timeout=self._timeout)
         return self._client
@@ -144,15 +141,15 @@ class OpenAIProvider(STTProvider):
             )
         except connection_errors as exc:
             raise ProviderNotAvailableError(
-                f"OpenAI API 연결 또는 인증에 실패했습니다(오프라인 또는 키 오류): {exc}"
+                f"OpenAI API connection or authentication failed (offline or invalid key): {exc}"
             ) from exc
         except api_errors as exc:
-            raise ProviderExecutionError(f"OpenAI API 호출 중 오류가 발생했습니다: {exc}") from exc
+            raise ProviderExecutionError(f"OpenAI API request failed: {exc}") from exc
         except (ConnectionError, TimeoutError) as exc:
-            raise ProviderNotAvailableError(f"네트워크 연결에 실패했습니다: {exc}") from exc
+            raise ProviderNotAvailableError(f"Network connection failed: {exc}") from exc
         except Exception as exc:
             raise ProviderExecutionError(
-                f"OpenAI STT 요청 처리 중 예상치 못한 오류가 발생했습니다: {exc}"
+                f"Unexpected error during OpenAI STT request: {exc}"
             ) from exc
 
         detected_lang = str(
@@ -213,7 +210,7 @@ class OpenAIProvider(STTProvider):
                 )
         except OSError as exc:
             raise ProviderExecutionError(
-                f"전송할 오디오 파일을 열지 못했습니다({file_path}): {exc}"
+                f"Failed to open audio file for upload ({file_path}): {exc}"
             ) from exc
 
     def transcribe_pcm(
@@ -224,12 +221,12 @@ class OpenAIProvider(STTProvider):
         language: str = "auto",
         prompt: str | None = None,
     ) -> TranscriptResult:
-        """디스크 임시 파일 없이 인메모리 WAV로 즉시 OpenAI STT를 호출해 실시간 지연을 줄입니다."""
+        """Upload an in-memory WAV buffer directly to OpenAI STT with zero disk I/O."""
         normalized_lang = validate_language_code(language, allow_auto=True)
         if samples.size == 0:
-            raise ProviderExecutionError("변환할 오디오 PCM 샘플이 비어 있습니다.")
+            raise ProviderExecutionError("PCM audio buffer cannot be empty.")
         if sample_rate <= 0:
-            raise ProviderExecutionError(f"샘플레이트는 양수여야 합니다: {sample_rate}")
+            raise ProviderExecutionError(f"Sample rate must be positive: {sample_rate}")
 
         clipped = np.clip(np.asarray(samples, dtype=np.float32).reshape(-1), -1.0, 1.0)
         pcm16 = (clipped * 32767.0).astype("<i2")
@@ -273,9 +270,8 @@ class OpenAIProvider(STTProvider):
         try:
             audio_info: AudioInfo = self._loader.inspect(source)
         except AudioLoadError as exc:
-            raise ProviderExecutionError(f"오디오 파일 검증에 실패했습니다: {exc}") from exc
+            raise ProviderExecutionError(f"Audio file validation failed: {exc}") from exc
 
-        # 25MB 초과 또는 설정된 청크 길이 초과 시 자동 분할 전송
         if self._chunker.needs_chunking(audio_info):
             try:
                 with self._chunker.split_temp(source) as chunks:
@@ -293,7 +289,7 @@ class OpenAIProvider(STTProvider):
                         for seg in chunk_segments:
                             merged_segments.append(seg.shifted(chunk.start_offset))
             except AudioChunkError as exc:
-                raise ProviderExecutionError(f"오디오 분할 처리에 실패했습니다: {exc}") from exc
+                raise ProviderExecutionError(f"Audio chunking failed: {exc}") from exc
 
             full_text = " ".join(seg.text for seg in merged_segments).strip()
             return TranscriptResult(
@@ -306,7 +302,6 @@ class OpenAIProvider(STTProvider):
                 source_path=str(source),
             )
 
-        # OpenAI API가 직접 지원하지 않는 컨테이너(mkv, wma 등)는 임시 WAV로 변환
         if source.suffix.lower() not in _OPENAI_NATIVE_EXTENSIONS:
             try:
                 with tempfile.TemporaryDirectory(prefix="audio2text_oai_") as tmp_dir:
@@ -319,7 +314,7 @@ class OpenAIProvider(STTProvider):
                         duration_hint=wav_info.duration,
                     )
             except AudioLoadError as exc:
-                raise ProviderExecutionError(f"WAV 임시 변환에 실패했습니다: {exc}") from exc
+                raise ProviderExecutionError(f"Failed to convert audio to temporary WAV: {exc}") from exc
         else:
             segments, detected_lang, duration = self._call_transcription_api(
                 source,

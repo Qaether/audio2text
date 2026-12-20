@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "audio2text"
 version = "0.1.0"
-description = "모듈형 하이브리드(로컬+OpenAI) 음성 인식·실시간 번역·미팅 메모 시스템"
+description = "Modular hybrid (local faster-whisper + OpenAI) speech-to-text, real-time translation, and meeting notes system"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [

@@ -77,6 +77,9 @@ def test_app_settings_validation_and_presets() -> None:
     assert "gpt-6.1-terra" in presets["openai_summary"]
     assert len(presets["openai_translate"]) >= 10
     assert "small" in presets["local_stt"]
+    assert presets["target_languages"] == ["ko", "en", "zh", "ja", "fr", "es", "de"]
+    for lang in ("ko", "en", "zh", "ja", "fr", "es", "de"):
+        assert AppSettings(target_language=lang).target_language == lang
 
 
 def test_discover_openai_models_filters_and_sorts() -> None:

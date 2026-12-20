@@ -1,4 +1,4 @@
-"""독립 미팅 메모 생성 모듈 전용 데이터 계약."""
+"""Data contracts for the standalone meeting notes summarizer module."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from audio2text.exceptions import ExportError
 
 @dataclass(slots=True)
 class ActionItem:
-    """회의에서 도출된 실행 과제(Action Item)."""
+    """An action item extracted from a meeting."""
 
     task: str
     owner: str | None = None
@@ -43,7 +43,7 @@ class ActionItem:
 
 @dataclass(slots=True)
 class MeetingMemo:
-    """구조화된 미팅 메모 결과 모델."""
+    """Structured meeting notes result."""
 
     title: str
     summary: str
@@ -59,61 +59,61 @@ class MeetingMemo:
     )
 
     def to_markdown(self) -> str:
-        """미팅 메모를 읽기 쉬운 마크다운 문서로 렌더링합니다."""
+        """Render structured meeting notes as Markdown."""
         mins, secs = divmod(int(round(max(self.duration, 0.0))), 60)
         lines: list[str] = [
             f"# {self.title}",
             "",
-            f"- **생성 시각:** {self.created_at}",
-            f"- **회의 길이:** {mins}분 {secs}초",
-            f"- **언어:** `{self.language}`",
-            f"- **생성 엔진:** `{self.provider}` ({self.model})",
+            f"- **Created:** {self.created_at}",
+            f"- **Duration:** {mins}m {secs}s",
+            f"- **Language:** `{self.language}`",
+            f"- **Engine:** `{self.provider}` ({self.model})",
             "",
-            "## 핵심 요약",
+            "## Summary",
             "",
-            self.summary.strip() or "요약 내용이 없습니다.",
+            self.summary.strip() or "No summary available.",
             "",
-            "## 주요 논의 사항",
+            "## Key Points",
             "",
         ]
         if self.key_points:
             for point in self.key_points:
                 lines.append(f"- {point}")
         else:
-            lines.append("- 기록된 주요 논의 사항이 없습니다.")
+            lines.append("- No key points recorded.")
 
-        lines.extend(["", "## 결정 사항", ""])
+        lines.extend(["", "## Decisions", ""])
         if self.decisions:
             for decision in self.decisions:
                 lines.append(f"- {decision}")
         else:
-            lines.append("- 명시적인 결정 사항이 없습니다.")
+            lines.append("- No explicit decisions recorded.")
 
-        lines.extend(["", "## 액션 아이템", ""])
+        lines.extend(["", "## Action Items", ""])
         if self.action_items:
             for item in self.action_items:
                 meta_parts: list[str] = []
                 if item.owner:
-                    meta_parts.append(f"담당: {item.owner}")
+                    meta_parts.append(f"Owner: {item.owner}")
                 if item.due:
-                    meta_parts.append(f"기한: {item.due}")
+                    meta_parts.append(f"Due: {item.due}")
                 meta = f" ({', '.join(meta_parts)})" if meta_parts else ""
                 lines.append(f"- [ ] {item.task}{meta}")
         else:
-            lines.append("- 도출된 액션 아이템이 없습니다.")
+            lines.append("- No action items identified.")
 
         lines.append("")
         return "\n".join(lines)
 
     def save_markdown(self, path: str | Path) -> Path:
-        """마크다운 미팅 메모를 파일로 저장합니다."""
+        """Save Markdown meeting notes to a file."""
         dest = Path(path)
         try:
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text(self.to_markdown(), encoding="utf-8")
             return dest
         except OSError as exc:
-            raise ExportError(f"미팅 메모 저장에 실패했습니다({dest}): {exc}") from exc
+            raise ExportError(f"Failed to save meeting notes ({dest}): {exc}") from exc
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -133,7 +133,7 @@ class MeetingMemo:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> MeetingMemo:
         return cls(
-            title=str(data.get("title", "미팅 메모")),
+            title=str(data.get("title", "Meeting Notes")),
             summary=str(data.get("summary", "")),
             key_points=[str(x) for x in data.get("key_points", [])],
             decisions=[str(x) for x in data.get("decisions", [])],

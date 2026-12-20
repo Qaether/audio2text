@@ -1,4 +1,4 @@
-"""하이브리드 번역 라우터 및 팩토리 모듈."""
+"""Hybrid translation router and factory module."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 
 class HybridTranslationProvider(TranslationProvider):
-    """주 번역기 실패 시 로컬 오프라인 번역기로 자동 폴백하는 하이브리드 라우터."""
+    """Hybrid translator that falls back to a local provider when the primary fails."""
 
     def __init__(
         self,
@@ -48,12 +48,12 @@ class HybridTranslationProvider(TranslationProvider):
         return self._primary.is_available() or self._fallback.is_available()
 
     def _notify(self, reason: str, error: Exception | None) -> None:
-        logger.warning("번역 폴백 전환 (%s -> %s): %s", self._primary.name, self._fallback.name, reason)
+        logger.warning("Translation fallback (%s -> %s): %s", self._primary.name, self._fallback.name, reason)
         if self._on_fallback is not None:
             try:
                 self._on_fallback(reason, error)
             except Exception:
-                logger.exception("on_fallback 콜백 오류")
+                logger.exception("Error in on_fallback callback")
 
     def translate_text(
         self,
@@ -76,16 +76,16 @@ class HybridTranslationProvider(TranslationProvider):
                 self._notify(str(exc), exc)
         else:
             primary_error = ProviderNotAvailableError(
-                f"주 번역 프로바이더({self._primary.name})를 사용할 수 없습니다."
+                f"Primary translation provider ({self._primary.name}) is unavailable."
             )
             self._notify(str(primary_error), primary_error)
 
         if not self._fallback.is_available():
             fallback_error = ProviderNotAvailableError(
-                f"폴백 번역 프로바이더({self._fallback.name})도 사용할 수 없습니다."
+                f"Fallback translation provider ({self._fallback.name}) is also unavailable."
             )
             raise OfflineFallbackError(
-                "온라인(OpenAI) 및 오프라인(Ollama) 번역 프로바이더를 모두 사용할 수 없습니다.",
+                "Both online (OpenAI) and offline (Ollama) translation providers are unavailable.",
                 primary_error=primary_error,
                 fallback_error=fallback_error,
             ) from fallback_error
@@ -98,7 +98,7 @@ class HybridTranslationProvider(TranslationProvider):
             )
         except (ProviderError, TranslationError) as exc:
             raise OfflineFallbackError(
-                f"주 번역기 실패 후 폴백 번역기({self._fallback.name})도 실패했습니다: {exc}",
+                f"Primary and fallback ({self._fallback.name}) translation failed: {exc}",
                 primary_error=primary_error,
                 fallback_error=exc,
             ) from exc
@@ -115,7 +115,7 @@ def create_translator(
     ollama_model: str | None = None,
     on_fallback: Callable[[str, Exception | None], None] | None = None,
 ) -> TranslationProvider:
-    """환경변수 또는 명시적 인자 기반으로 번역 프로바이더를 생성합니다."""
+    """Create a standalone or hybrid translation provider."""
     env = load_env_values(env_dir)
     api_key = openai_api_key if openai_api_key is not None else (env.get("OPENAI_API_KEY", "").strip() or None)
     oai_model = (
@@ -138,4 +138,4 @@ def create_translator(
         if prefer == "local":
             return HybridTranslationProvider(local, cloud, on_fallback=on_fallback)
         return HybridTranslationProvider(cloud, local, on_fallback=on_fallback)
-    raise ConfigError(f"지원하지 않는 번역 모드입니다: '{mode}' (허용: auto, local, openai)")
+    raise ConfigError(f"Unsupported translation mode: '{mode}' (allowed: auto, local, openai)")

@@ -45,11 +45,11 @@ def _sample_meeting_transcript() -> TranscriptResult:
 
 def test_openai_summarizer_parses_structured_json_and_renders_markdown(tmp_path: Path) -> None:
     payload = {
-        "title": "주간 프로젝트 회의",
-        "summary": "1단계 출시 일정과 API 문서화 계획을 확정했습니다.",
-        "key_points": ["출시 일정 논의", "API 문서화 담당 배정"],
-        "decisions": ["다음 주 금요일 1단계 출시 확정"],
-        "action_items": [{"task": "API 문서 작성 및 공유", "owner": "remote", "due": "수요일"}],
+        "title": "Weekly Project Sync",
+        "summary": "Confirmed Phase 1 launch date and API documentation plan.",
+        "key_points": ["Launch schedule", "API documentation ownership"],
+        "decisions": ["Launch Phase 1 next Friday"],
+        "action_items": [{"task": "Write and share API docs", "owner": "remote", "due": "Wednesday"}],
     }
 
     seen_kwargs: list[dict[str, Any]] = []
@@ -66,13 +66,13 @@ def test_openai_summarizer_parses_structured_json_and_renders_markdown(tmp_path:
     memo = summarizer.summarize(_sample_meeting_transcript(), target_language="ko")
     assert "temperature" not in seen_kwargs[-1]
 
-    assert memo.title == "주간 프로젝트 회의"
+    assert memo.title == "Weekly Project Sync"
     assert len(memo.decisions) == 1
     assert memo.action_items[0].owner == "remote"
 
     md = memo.to_markdown()
-    assert "# 주간 프로젝트 회의" in md
-    assert "- [ ] API 문서 작성 및 공유 (담당: remote, 기한: 수요일)" in md
+    assert "# Weekly Project Sync" in md
+    assert "- [ ] Write and share API docs (Owner: remote, Due: Wednesday)" in md
 
     saved_path = memo.save_markdown(tmp_path / "memo.md")
     assert saved_path.is_file()
@@ -95,12 +95,12 @@ def test_extractive_offline_summarizer_and_hybrid_chain() -> None:
             ExtractiveOfflineSummarizer(),
         ]
     )
-    memo = chain.summarize(transcript, target_language="ko", title="오프라인 회의")
+    memo = chain.summarize(transcript, target_language="ko", title="Offline Meeting")
     assert memo.provider == "local:extractive"
-    assert memo.title == "오프라인 회의"
+    assert memo.title == "Offline Meeting"
     assert len(memo.decisions) >= 1
     assert len(memo.action_items) >= 1
-    assert "## 결정 사항" in memo.to_markdown()
+    assert "## Decisions" in memo.to_markdown()
 
 
 def test_summarizer_rejects_empty_transcript() -> None:

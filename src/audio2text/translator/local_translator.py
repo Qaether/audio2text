@@ -1,8 +1,4 @@
-"""로컬 오프라인 번역 프로바이더 (Ollama HTTP API 기반).
-
-인터넷 연결 없이 로컬 Ollama 서버(기본 http://127.0.0.1:11434)를 통해
-임의의 ISO 639-1 타겟 언어로 번역합니다.
-"""
+"""Offline local translation provider powered by the Ollama HTTP API."""
 
 from __future__ import annotations
 
@@ -17,7 +13,7 @@ from audio2text.translator.models import TranslationResult
 
 
 class OllamaTranslator(TranslationProvider):
-    """로컬 Ollama API 기반 오프라인 번역 프로바이더."""
+    """Offline translator powered by a local Ollama server."""
 
     def __init__(
         self,
@@ -95,15 +91,15 @@ class OllamaTranslator(TranslationProvider):
             data = response.json()
         except (httpx.ConnectError, httpx.TimeoutException, ConnectionError, TimeoutError) as exc:
             raise ProviderNotAvailableError(
-                f"로컬 Ollama 서버({self._base_url})에 연결할 수 없습니다: {exc}"
+                f"Cannot reach local Ollama server ({self._base_url}): {exc}"
             ) from exc
         except Exception as exc:
-            raise TranslationError(f"로컬 Ollama 번역 요청에 실패했습니다: {exc}") from exc
+            raise TranslationError(f"Local Ollama translation request failed: {exc}") from exc
 
         message = data.get("message", {}) if isinstance(data, dict) else {}
         translated = str(message.get("content", "")).strip()
         if not translated:
-            raise TranslationError("로컬 Ollama 번역 응답이 비어 있습니다.")
+            raise TranslationError("Local Ollama translation response was empty.")
 
         return TranslationResult(
             source_text=cleaned,

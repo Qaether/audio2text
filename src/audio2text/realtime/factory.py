@@ -1,4 +1,4 @@
-"""OS별 실시간 오디오 캡처 백엔드 팩토리 모듈."""
+"""OS-isolated factory for real-time audio capture backends."""
 
 from __future__ import annotations
 
@@ -25,11 +25,11 @@ def create_capture_backend(
     sample_rate: int = 16000,
     platform_name: str | None = None,
 ) -> AudioCaptureBackend:
-    """현재 OS에 맞는 오디오 캡처 백엔드를 생성합니다."""
+    """Create the appropriate audio capture backend for the current platform."""
     plat = (platform_name or sys.platform).lower()
 
     if source not in {"mic", "loopback", "both"}:
-        raise AudioCaptureError(f"지원하지 않는 캡처 소스입니다: '{source}' (허용: mic, loopback, both)")
+        raise AudioCaptureError(f"Unsupported capture source: '{source}' (allowed: mic, loopback, both)")
 
     def _build_mic() -> AudioCaptureBackend:
         return SoundDeviceMicCapture(device=mic_device, sample_rate=sample_rate, channel="me")
@@ -44,8 +44,8 @@ def create_capture_backend(
                 channel="remote",
             )
         raise AudioCaptureError(
-            f"현재 플랫폼('{plat}')에서는 시스템 오디오 루프백 자동 캡처를 지원하지 않습니다. "
-            "마이크 소스('mic') 또는 가상 입력 장치를 지정해 사용하세요."
+            f"Automatic system loopback capture is not supported on '{plat}'. "
+            "Use 'mic' or specify a virtual audio input device."
         )
 
     if source == "mic":
@@ -56,7 +56,7 @@ def create_capture_backend(
 
 
 def list_capture_devices(platform_name: str | None = None) -> list[AudioDeviceInfo]:
-    """현재 OS에서 사용 가능한 마이크 및 시스템 루프백 장치 목록을 반환합니다."""
+    """List available microphone and system loopback devices on the current OS."""
     plat = (platform_name or sys.platform).lower()
     devices: list[AudioDeviceInfo] = []
 

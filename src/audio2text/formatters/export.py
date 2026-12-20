@@ -1,4 +1,4 @@
-"""STT 결과를 TXT, SRT, VTT, JSON 포맷으로 직렬화 및 저장하는 독립 모듈."""
+"""Standalone output formatters (TXT, SRT, VTT, JSON) for STT results."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ SUPPORTED_FORMATS: frozenset[str] = frozenset({"txt", "srt", "vtt", "json"})
 
 
 def _format_timestamp(seconds: float, *, decimal_separator: str) -> str:
-    """초 단위 시각을 HH:MM:SS{sep}mmm 형식으로 변환합니다."""
+    """Format seconds as HH:MM:SS{sep}mmm."""
     total_ms = max(0, int(round(seconds * 1000)))
     hours, rem = divmod(total_ms, 3_600_000)
     minutes, rem = divmod(rem, 60_000)
@@ -21,7 +21,7 @@ def _format_timestamp(seconds: float, *, decimal_separator: str) -> str:
 
 
 def format_txt(result: TranscriptResult, *, include_speakers: bool = True) -> str:
-    """순수 텍스트 포맷으로 변환합니다."""
+    """Format transcript as plain text."""
     if result.segments:
         lines: list[str] = []
         for seg in result.segments:
@@ -37,7 +37,7 @@ def format_txt(result: TranscriptResult, *, include_speakers: bool = True) -> st
 
 
 def format_srt(result: TranscriptResult, *, include_speakers: bool = True) -> str:
-    """SRT 자막 포맷으로 변환합니다."""
+    """Format transcript as SRT subtitles."""
     blocks: list[str] = []
     segments = result.segments
     if not segments and result.text:
@@ -58,7 +58,7 @@ def format_srt(result: TranscriptResult, *, include_speakers: bool = True) -> st
 
 
 def format_vtt(result: TranscriptResult, *, include_speakers: bool = True) -> str:
-    """WebVTT 자막 포맷으로 변환합니다."""
+    """Format transcript as WebVTT subtitles."""
     lines = ["WEBVTT", ""]
     segments = result.segments
     if not segments and result.text:
@@ -82,19 +82,19 @@ def format_vtt(result: TranscriptResult, *, include_speakers: bool = True) -> st
 
 
 def format_json(result: TranscriptResult, *, indent: int = 2) -> str:
-    """JSON 포맷으로 변환합니다."""
+    """Format transcript as JSON."""
     try:
         return json.dumps(result.to_dict(), ensure_ascii=False, indent=indent) + "\n"
     except (TypeError, ValueError) as exc:
-        raise ExportError(f"JSON 직렬화에 실패했습니다: {exc}") from exc
+        raise ExportError(f"Failed to serialize transcript to JSON: {exc}") from exc
 
 
 def format_transcript(result: TranscriptResult, fmt: str) -> str:
-    """지정한 포맷 문자열('txt'|'srt'|'vtt'|'json')으로 변환합니다."""
+    """Render transcript in the requested format ('txt' | 'srt' | 'vtt' | 'json')."""
     normalized = fmt.strip().lower()
     if normalized not in SUPPORTED_FORMATS:
         raise ExportError(
-            f"지원하지 않는 출력 포맷입니다: '{fmt}'. 허용 포맷: {sorted(SUPPORTED_FORMATS)}"
+            f"Unsupported output format: '{fmt}'. Allowed: {sorted(SUPPORTED_FORMATS)}"
         )
     if normalized == "txt":
         return format_txt(result)
@@ -112,21 +112,21 @@ def export_transcript(
     stem: str | None = None,
     formats: tuple[str, ...] | list[str] = ("txt",),
 ) -> list[Path]:
-    """변환 결과를 하나 이상의 포맷 파일로 저장하고 생성된 경로 목록을 반환합니다."""
+    """Save formatted transcript outputs to disk and return written file paths."""
     if not formats:
-        raise ExportError("저장할 출력 포맷을 최소 1개 이상 지정해야 합니다.")
+        raise ExportError("At least one output format must be specified.")
 
     base_name = stem
     if not base_name:
         base_name = Path(result.source_path).stem if result.source_path else "transcript"
     if not base_name.strip():
-        raise ExportError("출력 파일 이름(stem)은 비어 있을 수 없습니다.")
+        raise ExportError("Output filename stem cannot be empty.")
 
     dest_dir = Path(output_dir)
     try:
         dest_dir.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        raise ExportError(f"출력 디렉터리를 생성하지 못했습니다({dest_dir}): {exc}") from exc
+        raise ExportError(f"Failed to create output directory ({dest_dir}): {exc}") from exc
 
     written_paths: list[Path] = []
     for raw_fmt in formats:
@@ -136,6 +136,6 @@ def export_transcript(
         try:
             file_path.write_text(content, encoding="utf-8")
         except OSError as exc:
-            raise ExportError(f"결과 파일 저장에 실패했습니다({file_path}): {exc}") from exc
+            raise ExportError(f"Failed to write output file ({file_path}): {exc}") from exc
         written_paths.append(file_path)
     return written_paths

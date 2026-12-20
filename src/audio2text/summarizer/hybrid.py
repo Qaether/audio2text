@@ -1,4 +1,4 @@
-"""하이브리드 미팅 메모 라우터 및 팩토리 모듈."""
+"""Hybrid meeting notes summarizer router and factory module."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 
 class HybridSummarizerProvider(SummarizerProvider):
-    """우선순위 체인(예: OpenAI -> Ollama -> 오프라인 추출기)으로 폴백하는 미팅 메모 라우터."""
+    """Priority-chain summarizer (e.g., OpenAI -> Ollama -> offline extractive fallback)."""
 
     def __init__(
         self,
@@ -33,7 +33,7 @@ class HybridSummarizerProvider(SummarizerProvider):
         on_fallback: Callable[[str, Exception | None], None] | None = None,
     ) -> None:
         if not providers:
-            raise ConfigError("최소 1개 이상의 요약 프로바이더가 필요합니다.")
+            raise ConfigError("At least one summarizer provider is required.")
         self._providers = providers
         self._on_fallback = on_fallback
 
@@ -61,7 +61,7 @@ class HybridSummarizerProvider(SummarizerProvider):
 
         for idx, provider in enumerate(self._providers):
             if not provider.is_available():
-                reason = f"요약 프로바이더({provider.name})를 현재 사용할 수 없습니다."
+                reason = f"Summarizer provider ({provider.name}) is unavailable."
                 if idx < len(self._providers) - 1 and self._on_fallback is not None:
                     self._on_fallback(reason, None)
                 continue
@@ -76,12 +76,12 @@ class HybridSummarizerProvider(SummarizerProvider):
                 if first_error is None:
                     first_error = exc
                 last_error = exc
-                logger.warning("요약 프로바이더(%s) 실패, 다음 폴백 시도: %s", provider.name, exc)
+                logger.warning("Summarizer (%s) failed, trying fallback: %s", provider.name, exc)
                 if idx < len(self._providers) - 1 and self._on_fallback is not None:
                     self._on_fallback(str(exc), exc)
 
         raise OfflineFallbackError(
-            "구성된 모든 미팅 메모 프로바이더가 실패했습니다.",
+            "All configured meeting notes summarizer providers failed.",
             primary_error=first_error,
             fallback_error=last_error,
         ) from last_error
@@ -99,7 +99,7 @@ def create_summarizer(
     include_extractive_fallback: bool = True,
     on_fallback: Callable[[str, Exception | None], None] | None = None,
 ) -> SummarizerProvider:
-    """설정에 따라 독립 또는 하이브리드 미팅 메모 생성기를 반환합니다."""
+    """Create a standalone or hybrid meeting notes summarizer."""
     env = load_env_values(env_dir)
     api_key = openai_api_key if openai_api_key is not None else (env.get("OPENAI_API_KEY", "").strip() or None)
     oai_model = (
@@ -126,4 +126,4 @@ def create_summarizer(
             chain.append(extractive)
         return HybridSummarizerProvider(chain, on_fallback=on_fallback)
 
-    raise ConfigError(f"지원하지 않는 요약 모드입니다: '{mode}' (허용: auto, local, openai)")
+    raise ConfigError(f"Unsupported summarization mode: '{mode}' (allowed: auto, local, openai)")

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# audio2text macOS(MacBook) 원클릭 설치 및 바탕화면 더블클릭 실행기 생성 스크립트
+# One-click macOS (MacBook) installer and Desktop double-click launcher creator
 
 set -euo pipefail
 
@@ -7,33 +7,29 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${REPO_ROOT}"
 
-echo "[1/4] 프로젝트 경로 확인: ${REPO_ROOT}"
+echo "[1/4] Repository root: ${REPO_ROOT}"
 
-# 1. uv 설치 확인 및 자동 설치
 if ! command -v uv >/dev/null 2>&1; then
-  echo "[1/4] uv가 설치되어 있지 않아 자동 설치합니다..."
+  echo "[1/4] uv not found. Installing uv..."
   curl -LsSf https://astral.sh/uv/install.sh | sh
   export PATH="${HOME}/.local/bin:${PATH}"
   if ! command -v uv >/dev/null 2>&1; then
-    echo "[오류] uv를 찾을 수 없습니다. 터미널을 다시 열고 재실행해 주세요." >&2
+    echo "[Error] uv was installed but is not on PATH. Reopen Terminal and re-run." >&2
     exit 1
   fi
 fi
 
-# 2. Python 3.12 가상환경 및 전체 의존성 설치
-echo "[2/4] Python 3.12 가상환경 및 패키지를 동기화합니다..."
+echo "[2/4] Syncing Python 3.12 environment and dependencies..."
 uv sync --python 3.12 --all-extras
 
-# 3. .env.local 준비 (기존 파일 보존)
 if [[ ! -f "${REPO_ROOT}/.env.local" && -f "${REPO_ROOT}/.env.example" ]]; then
   cp "${REPO_ROOT}/.env.example" "${REPO_ROOT}/.env.local"
-  echo "[3/4] .env.local을 생성했습니다. OpenAI 사용 시 OPENAI_API_KEY를 입력해 주세요."
+  echo "[3/4] Created .env.local. Add your OPENAI_API_KEY there to enable OpenAI cloud models."
 else
-  echo "[3/4] 기존 .env.local 설정을 유지합니다."
+  echo "[3/4] Keeping existing .env.local configuration."
 fi
 
-# 4. 바탕화면 더블클릭 실행기(.command) 생성
-echo "[4/4] 바탕화면에 더블클릭 실행기를 생성합니다..."
+echo "[4/4] Creating Desktop launchers..."
 DESKTOP_DIR="${HOME}/Desktop"
 mkdir -p "${DESKTOP_DIR}"
 
@@ -46,7 +42,7 @@ exec "${REPO_ROOT}/.venv/bin/audio2text-app" --browser-fallback --env-dir "${REP
 EOF
 chmod +x "${APP_CMD}"
 
-OVERLAY_CMD="${DESKTOP_DIR}/audio2text_자막미니창.command"
+OVERLAY_CMD="${DESKTOP_DIR}/audio2text_mini_captions.command"
 cat > "${OVERLAY_CMD}" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
@@ -55,8 +51,8 @@ exec "${REPO_ROOT}/.venv/bin/audio2text-app" --always-on-top --overlay --browser
 EOF
 chmod +x "${OVERLAY_CMD}"
 
-echo "  -> 생성 완료: ${APP_CMD}"
-echo "  -> 생성 완료: ${OVERLAY_CMD}"
+echo "  -> Created: ${APP_CMD}"
+echo "  -> Created: ${OVERLAY_CMD}"
 echo ""
-echo "설치가 완료되었습니다! 바탕화면의 audio2text.command를 더블클릭해 실행하세요."
-echo "(참고) MacBook에서 온라인 회의 상대방 스피커 소리도 캡처하려면 'brew install blackhole-2ch' 설치를 권장합니다."
+echo "Setup complete! Double-click audio2text.command on your Desktop to launch."
+echo "(Tip) To capture remote meeting speaker audio on macOS, run: brew install blackhole-2ch"

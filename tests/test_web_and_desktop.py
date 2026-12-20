@@ -163,7 +163,8 @@ def test_web_ui_static_health_and_file_pipeline(tmp_path: Path) -> None:
 
         health = client.get("/api/health").json()
         assert health["status"] == "ok"
-        assert health["source_language_presets"] == ["en", "ja", "zh"]
+        assert health["source_language_presets"] == ["en", "ko", "ja", "zh", "fr", "es", "de"]
+        assert health["target_language_presets"] == ["ko", "en", "zh", "ja", "fr", "es", "de"]
         assert health["target_language_default"] == "ko"
 
         # 파일 업로드 -> STT + 번역 + 미팅 메모 통합 API 검증
@@ -185,7 +186,7 @@ def test_web_ui_static_health_and_file_pipeline(tmp_path: Path) -> None:
         assert len(body["translations"]) == 2
         assert body["translations"][0]["translated_text"].startswith("[KO]")
         assert body["memo"] is not None
-        assert "## 결정 사항" in body["exports"]["markdown"]
+        assert "## Decisions" in body["exports"]["markdown"]
         assert "WEBVTT" in body["exports"]["vtt"]
 
         # 독립 번역 API
@@ -207,16 +208,19 @@ def test_web_ui_static_health_and_file_pipeline(tmp_path: Path) -> None:
             json={
                 "openai_translate_model": "gpt-5.4-mini",
                 "openai_summary_model": "gpt-5.4",
+                "target_language": "fr",
                 "vad_silence_seconds": 0.35,
             },
         )
         assert put_set.status_code == 200
         assert put_set.json()["settings"]["openai_translate_model"] == "gpt-5.4-mini"
+        assert put_set.json()["settings"]["target_language"] == "fr"
         assert put_set.json()["settings"]["vad_silence_seconds"] == 0.35
 
         reset_set = client.post("/api/settings/reset")
         assert reset_set.status_code == 200
         assert reset_set.json()["settings"]["openai_translate_model"] == "gpt-6-luna"
+        assert reset_set.json()["settings"]["target_language"] == "ko"
 
 
 def test_web_live_meeting_websocket_and_memo(tmp_path: Path) -> None:

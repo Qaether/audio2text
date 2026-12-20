@@ -1,8 +1,4 @@
-"""번역 프로바이더 추상 인터페이스.
-
-단독 문자열 번역, TranscriptSegment 번역, TranscriptResult 전체 번역을 지원하며
-STT 모듈과 독립적으로 떼어내어 사용할 수 있습니다.
-"""
+"""Abstract interface for standalone translation providers."""
 
 from __future__ import annotations
 
@@ -15,7 +11,7 @@ from audio2text.translator.models import TranslatedSegment, TranslationResult
 
 
 def _normalize_source_language(raw_language: str | None) -> str:
-    """세그먼트 언어 값('unknown', None, 전체 언어명 등)을 번역용 ISO 코드 또는 'auto'로 정규화합니다."""
+    """Normalize segment language values ('unknown', None, full names) to ISO code or 'auto'."""
     if not raw_language:
         return "auto"
     cleaned = raw_language.strip().lower()
@@ -28,21 +24,21 @@ def _normalize_source_language(raw_language: str | None) -> str:
 
 
 class TranslationProvider(ABC):
-    """번역 프로바이더 추상 기반 클래스."""
+    """Abstract base class for pluggable translation providers."""
 
     @property
     @abstractmethod
     def name(self) -> str:
-        """프로바이더 식별자 (예: 'cloud:openai', 'local:ollama')."""
+        """Provider identifier (e.g., 'cloud:openai', 'local:ollama')."""
 
     @property
     @abstractmethod
     def model_name(self) -> str:
-        """사용 중인 모델 이름."""
+        """Active model name."""
 
     @abstractmethod
     def is_available(self) -> bool:
-        """현재 환경에서 이 번역 프로바이더를 실행할 수 있는지 여부."""
+        """Return True if this translator can run in the current environment."""
 
     @abstractmethod
     def translate_text(
@@ -52,7 +48,7 @@ class TranslationProvider(ABC):
         target_language: str = DEFAULT_TARGET_LANGUAGE,
         source_language: str = "auto",
     ) -> TranslationResult:
-        """단일 텍스트를 지정한 ISO 639-1 타겟 언어로 번역합니다."""
+        """Translate a single string into the specified ISO 639-1 target language."""
 
     def translate_segment(
         self,
@@ -60,10 +56,9 @@ class TranslationProvider(ABC):
         *,
         target_language: str = DEFAULT_TARGET_LANGUAGE,
     ) -> TranslatedSegment:
-        """단일 TranscriptSegment를 번역합니다."""
+        """Translate a single TranscriptSegment."""
         target = validate_language_code(target_language, allow_auto=False)
         src_lang = _normalize_source_language(segment.language)
-        # 원문 언어와 타겟 언어가 동일하면 불필요한 번역 호출 생략
         if src_lang == target or not segment.text.strip():
             return TranslatedSegment(
                 segment=segment,
@@ -91,7 +86,7 @@ class TranslationProvider(ABC):
         *,
         target_language: str = DEFAULT_TARGET_LANGUAGE,
     ) -> list[TranslatedSegment]:
-        """TranscriptResult의 모든 세그먼트를 순차 번역합니다."""
+        """Translate all non-empty segments in a TranscriptResult."""
         target = validate_language_code(target_language, allow_auto=False)
         return [
             self.translate_segment(segment, target_language=target)

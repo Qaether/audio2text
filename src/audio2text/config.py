@@ -1,7 +1,7 @@
-"""환경변수 로딩, 언어 코드 검증 및 STT 설정 모듈.
+"""Environment loading, ISO 639-1 language validation, and STT configuration.
 
-언어 목록을 코드에 하드코딩하지 않고 모든 ISO 639-1 2자리 언어 코드를 허용하며,
-기본 프리셋(입력: en/ja/zh, 타겟: ko)만 편의 상수로 제공합니다.
+Languages are never restricted to a hardcoded list: any valid 2-letter ISO 639-1
+code is accepted, while recommended source and target presets are exposed as constants.
 """
 
 from __future__ import annotations
@@ -19,9 +19,21 @@ from audio2text.exceptions import ConfigError
 ProviderMode = Literal["auto", "local", "openai"]
 PreferProvider = Literal["openai", "local"]
 
-# 초기 기본 프리셋 (확장성을 위해 검증 시 제한 목록으로 사용하지 않음)
-DEFAULT_SOURCE_LANGUAGE_PRESETS: tuple[str, ...] = ("en", "ja", "zh")
+# Recommended language presets (validation accepts any ISO 639-1 2-letter code)
+DEFAULT_SOURCE_LANGUAGE_PRESETS: tuple[str, ...] = ("en", "ko", "ja", "zh", "fr", "es", "de")
+DEFAULT_TARGET_LANGUAGE_PRESETS: tuple[str, ...] = ("ko", "en", "zh", "ja", "fr", "es", "de")
 DEFAULT_TARGET_LANGUAGE: str = "ko"
+
+LANGUAGE_LABELS: dict[str, str] = {
+    "auto": "Auto-detect",
+    "ko": "Korean (ko)",
+    "en": "English (en)",
+    "zh": "Chinese (zh)",
+    "ja": "Japanese (ja)",
+    "fr": "French (fr)",
+    "es": "Spanish (es)",
+    "de": "German (de)",
+}
 
 _ISO_639_1_PATTERN = re.compile(r"^[a-z]{2}$")
 _VALID_MODES: frozenset[str] = frozenset({"auto", "local", "openai"})
@@ -29,44 +41,44 @@ _VALID_PREFER: frozenset[str] = frozenset({"openai", "local"})
 
 
 def validate_language_code(language: str, *, allow_auto: bool = True) -> str:
-    """ISO 639-1 언어 코드(또는 'auto')를 정규화하고 검증합니다.
+    """Normalize and validate an ISO 639-1 language code (or 'auto').
 
     Args:
-        language: 언어 코드 (예: "en", "ja", "zh", "ko", "auto").
-        allow_auto: "auto"(자동 감지) 허용 여부.
+        language: Language code (e.g., "en", "ko", "zh", "ja", "fr", "es", "de", "auto").
+        allow_auto: Whether to allow "auto" (automatic language detection).
 
     Returns:
-        소문자로 정규화된 언어 코드.
+        Normalized lowercase language code.
 
     Raises:
-        ConfigError: 언어 코드 형식이 올바르지 않을 때.
+        ConfigError: If the language code format is invalid.
     """
     if not isinstance(language, str) or not language.strip():
-        raise ConfigError("언어 코드는 비어 있을 수 없습니다.")
+        raise ConfigError("Language code cannot be empty.")
 
     normalized = language.strip().lower()
     if normalized == "auto":
         if allow_auto:
             return "auto"
-        raise ConfigError("이 항목에서는 'auto'를 사용할 수 없습니다. ISO 639-1 코드를 지정하세요.")
+        raise ConfigError("'auto' is not allowed here. Specify an ISO 639-1 code (e.g., ko, en, zh, ja, fr, es, de).")
 
     if not _ISO_639_1_PATTERN.match(normalized):
         raise ConfigError(
-            f"올바르지 않은 ISO 639-1 언어 코드입니다: '{language}'. "
-            "2자리 소문자 코드(예: en, ja, zh, ko) 또는 'auto'를 사용하세요."
+            f"Invalid ISO 639-1 language code: '{language}'. "
+            "Use a 2-letter lowercase code (e.g., en, ko, zh, ja, fr, es, de) or 'auto'."
         )
     return normalized
 
 
 def load_env_values(env_dir: str | Path | None = None) -> dict[str, str]:
-    """`.env`, `.env.local`, 시스템 환경변수를 우선순위에 따라 읽어 반환합니다.
+    """Load values from `.env`, `.env.local`, and OS environment by precedence.
 
-    우선순위 (높음 → 낮음):
-    1. 시스템 환경변수 (`os.environ`)
+    Precedence (highest -> lowest):
+    1. OS environment variables (`os.environ`)
     2. `.env.local`
     3. `.env`
 
-    전역 `os.environ`을 강제로 오염시키지 않고 딕셔너리로 반환해 모듈 독립성을 유지합니다.
+    Returns a dictionary without mutating global `os.environ` to keep modules isolated.
     """
     base_dir = Path(env_dir) if env_dir is not None else Path.cwd()
     merged: dict[str, str] = {}
@@ -77,7 +89,7 @@ def load_env_values(env_dir: str | Path | None = None) -> dict[str, str]:
             try:
                 parsed = dotenv_values(env_path)
             except OSError as exc:
-                raise ConfigError(f"환경변수 파일을 읽지 못했습니다: {env_path}") from exc
+                raise ConfigError(f"Failed to read environment file: {env_path}") from exc
             for key, value in parsed.items():
                 if value is not None:
                     merged[key] = value
@@ -90,7 +102,7 @@ def load_env_values(env_dir: str | Path | None = None) -> dict[str, str]:
 
 @dataclass(slots=True)
 class TranscribeConfig:
-    """Phase 1 STT 실행 설정."""
+    """Phase 1 STT runtime configuration."""
 
     mode: ProviderMode = "auto"
     prefer: PreferProvider = "openai"
@@ -111,32 +123,30 @@ class TranscribeConfig:
     def __post_init__(self) -> None:
         if self.mode not in _VALID_MODES:
             raise ConfigError(
-                f"지원하지 않는 실행 모드입니다: '{self.mode}'. "
-                f"허용 값: {sorted(_VALID_MODES)}"
+                f"Unsupported execution mode: '{self.mode}'. Allowed: {sorted(_VALID_MODES)}"
             )
         if self.prefer not in _VALID_PREFER:
             raise ConfigError(
-                f"지원하지 않는 우선 프로바이더입니다: '{self.prefer}'. "
-                f"허용 값: {sorted(_VALID_PREFER)}"
+                f"Unsupported preferred provider: '{self.prefer}'. Allowed: {sorted(_VALID_PREFER)}"
             )
 
         self.language = validate_language_code(self.language, allow_auto=True)
         self.target_language = validate_language_code(self.target_language, allow_auto=False)
 
         if not self.local_model.strip():
-            raise ConfigError("로컬 모델 이름은 비어 있을 수 없습니다.")
+            raise ConfigError("Local model name cannot be empty.")
         if not self.openai_model.strip():
-            raise ConfigError("OpenAI 모델 이름은 비어 있을 수 없습니다.")
+            raise ConfigError("OpenAI model name cannot be empty.")
         if self.beam_size < 1:
-            raise ConfigError(f"beam_size는 1 이상이어야 합니다: {self.beam_size}")
+            raise ConfigError(f"beam_size must be at least 1: {self.beam_size}")
         if self.openai_timeout <= 0:
-            raise ConfigError(f"openai_timeout은 양수여야 합니다: {self.openai_timeout}")
+            raise ConfigError(f"openai_timeout must be positive: {self.openai_timeout}")
         if self.chunk_duration_seconds <= 0:
             raise ConfigError(
-                f"chunk_duration_seconds는 양수여야 합니다: {self.chunk_duration_seconds}"
+                f"chunk_duration_seconds must be positive: {self.chunk_duration_seconds}"
             )
         if self.max_upload_bytes <= 0:
-            raise ConfigError(f"max_upload_bytes는 양수여야 합니다: {self.max_upload_bytes}")
+            raise ConfigError(f"max_upload_bytes must be positive: {self.max_upload_bytes}")
 
         if self.openai_api_key is not None and not self.openai_api_key.strip():
             self.openai_api_key = None
@@ -147,7 +157,7 @@ class TranscribeConfig:
         env_dir: str | Path | None = None,
         **overrides: object,
     ) -> TranscribeConfig:
-        """`.env`, `.env.local`, 시스템 환경변수로부터 설정 객체를 생성합니다."""
+        """Create configuration from `.env`, `.env.local`, and OS environment variables."""
         env = load_env_values(env_dir)
 
         def _get(key: str, default: str) -> str:
@@ -161,7 +171,7 @@ class TranscribeConfig:
             try:
                 return float(raw)
             except ValueError as exc:
-                raise ConfigError(f"환경변수 {key}는 숫자여야 합니다: '{raw}'") from exc
+                raise ConfigError(f"Environment variable {key} must be a number: '{raw}'") from exc
 
         def _get_int(key: str, default: int) -> int:
             raw = env.get(key, "").strip()
@@ -170,7 +180,7 @@ class TranscribeConfig:
             try:
                 return int(raw)
             except ValueError as exc:
-                raise ConfigError(f"환경변수 {key}는 정수여야 합니다: '{raw}'") from exc
+                raise ConfigError(f"Environment variable {key} must be an integer: '{raw}'") from exc
 
         def _get_bool(key: str, default: bool) -> bool:
             raw = env.get(key, "").strip().lower()
@@ -180,7 +190,7 @@ class TranscribeConfig:
                 return True
             if raw in {"0", "false", "no", "off"}:
                 return False
-            raise ConfigError(f"환경변수 {key}는 불리언(true/false)이어야 합니다: '{raw}'")
+            raise ConfigError(f"Environment variable {key} must be boolean (true/false): '{raw}'")
 
         kwargs: dict[str, object] = {
             "mode": _get("AUDIO2TEXT_MODE", "auto"),

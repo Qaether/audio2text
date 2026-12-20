@@ -1,4 +1,4 @@
-"""실시간 오디오 캡처 추상 인터페이스 및 테스트/리플레이용 합성 백엔드."""
+"""Abstract audio capture interface and synthetic replay backend."""
 
 from __future__ import annotations
 
@@ -18,32 +18,32 @@ ChunkCallback = Callable[[RealtimeAudioChunk], None]
 
 
 class AudioCaptureBackend(ABC):
-    """OS별 오디오 입력 백엔드의 공통 추상 인터페이스."""
+    """Abstract base class for OS-specific real-time audio capture backends."""
 
     @property
     @abstractmethod
     def is_running(self) -> bool:
-        """현재 캡처 스트림이 실행 중인지 여부."""
+        """Whether the capture stream is currently running."""
 
     @abstractmethod
     def list_devices(self) -> list[AudioDeviceInfo]:
-        """현재 백엔드에서 사용 가능한 오디오 장치 목록을 반환합니다."""
+        """List available audio devices for this backend."""
 
     @abstractmethod
     def start(self, callback: ChunkCallback) -> None:
-        """오디오 캡처를 시작하고 프레임 수신 시 callback을 호출합니다."""
+        """Start capturing audio and invoke callback for each frame."""
 
     @abstractmethod
     def stop(self) -> None:
-        """오디오 캡처를 안전하게 중지합니다."""
+        """Stop capturing audio safely."""
 
 
 class DualChannelCapture(AudioCaptureBackend):
-    """두 개의 캡처 백엔드(예: 마이크 'me' + 시스템 루프백 'remote')를 동시 실행하는 합성기."""
+    """Runs multiple capture backends concurrently (e.g., mic 'me' + loopback 'remote')."""
 
     def __init__(self, backends: list[AudioCaptureBackend]) -> None:
         if not backends:
-            raise AudioCaptureError("최소 1개 이상의 캡처 백엔드가 필요합니다.")
+            raise AudioCaptureError("At least one capture backend is required.")
         self._backends = backends
         self._running = False
 
@@ -72,7 +72,7 @@ class DualChannelCapture(AudioCaptureBackend):
                     backend.stop()
                 except Exception:
                     pass
-            raise AudioCaptureError(f"다중 채널 캡처 시작에 실패했습니다: {exc}") from exc
+            raise AudioCaptureError(f"Failed to start dual-channel capture: {exc}") from exc
 
     def stop(self) -> None:
         errors: list[Exception] = []
@@ -83,11 +83,11 @@ class DualChannelCapture(AudioCaptureBackend):
                 errors.append(exc)
         self._running = False
         if errors:
-            raise AudioCaptureError(f"캡처 중지 중 오류가 발생했습니다: {errors[0]}") from errors[0]
+            raise AudioCaptureError(f"Error stopping capture backend: {errors[0]}") from errors[0]
 
 
 class SyntheticCaptureBackend(AudioCaptureBackend):
-    """단위 테스트 및 오디오 파일 실시간 시뮬레이션용 캡처 백엔드."""
+    """Synthetic audio capture backend for tests and real-time file replay."""
 
     def __init__(
         self,
@@ -115,14 +115,14 @@ class SyntheticCaptureBackend(AudioCaptureBackend):
         channel: AudioChannel = "remote",
         realtime_pace: bool = False,
     ) -> SyntheticCaptureBackend:
-        """오디오 파일을 읽어 실시간 프레임 스트림으로 재생하는 백엔드를 생성합니다."""
+        """Create a synthetic stream replaying an audio file frame by frame."""
         try:
             samples, _ = AudioLoader(target_sample_rate=sample_rate).load_pcm(
                 audio_path,
                 sample_rate=sample_rate,
             )
         except AudioLoadError as exc:
-            raise AudioCaptureError(f"시뮬레이션용 오디오 로드에 실패했습니다: {exc}") from exc
+            raise AudioCaptureError(f"Failed to load replay audio file: {exc}") from exc
 
         frame_size = max(1, int(sample_rate * frame_duration_seconds))
         chunks: list[RealtimeAudioChunk] = []
@@ -181,7 +181,7 @@ class SyntheticCaptureBackend(AudioCaptureBackend):
         self._thread.start()
 
     def join(self, timeout: float | None = None) -> None:
-        """시뮬레이션 스레드가 완료될 때까지 대기합니다."""
+        """Wait for the synthetic playback thread to finish."""
         if self._thread is not None:
             self._thread.join(timeout=timeout)
 

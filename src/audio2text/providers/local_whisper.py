@@ -1,7 +1,6 @@
-"""로컬 오프라인 STT 프로바이더 (faster-whisper 기반).
+"""Offline local STT provider powered by faster-whisper.
 
-인터넷 연결 없이 동작하며, CPU 환경에서는 int8 양자화, NVIDIA GPU(CUDA) 환경에서는
-float16을 자동으로 선택합니다.
+Works without internet access and automatically selects int8 on CPU or float16 on CUDA GPUs.
 """
 
 from __future__ import annotations
@@ -24,7 +23,7 @@ from audio2text.providers.base import STTProvider
 
 
 def _detect_device_and_compute(device: str, compute_type: str) -> tuple[str, str]:
-    """실행 환경에 맞는 (device, compute_type) 조합을 결정합니다."""
+    """Resolve optimal (device, compute_type) for the current machine."""
     resolved_device = device.strip().lower()
     resolved_compute = compute_type.strip().lower()
 
@@ -45,7 +44,7 @@ def _detect_device_and_compute(device: str, compute_type: str) -> tuple[str, str
 
 
 def _resample_linear(samples: np.ndarray, src_rate: int, dst_rate: int) -> np.ndarray:
-    """간단한 선형 보간으로 모노 PCM 샘플레이트를 맞춥니다."""
+    """Resample mono PCM using linear interpolation."""
     if src_rate == dst_rate:
         return samples.astype(np.float32, copy=False)
     ratio = dst_rate / float(src_rate)
@@ -56,7 +55,7 @@ def _resample_linear(samples: np.ndarray, src_rate: int, dst_rate: int) -> np.nd
 
 
 class LocalWhisperProvider(STTProvider):
-    """faster-whisper 기반 로컬 STT 프로바이더."""
+    """Local offline STT provider using faster-whisper."""
 
     def __init__(
         self,
@@ -121,7 +120,7 @@ class LocalWhisperProvider(STTProvider):
                 factory = WhisperModel
             except ImportError as exc:
                 raise ProviderNotAvailableError(
-                    "로컬 STT에 필요한 'faster-whisper' 패키지가 설치되어 있지 않습니다."
+                    "'faster-whisper' is not installed for local STT."
                 ) from exc
 
         try:
@@ -137,8 +136,8 @@ class LocalWhisperProvider(STTProvider):
             return self._model
         except Exception as exc:
             raise ProviderExecutionError(
-                f"로컬 Whisper 모델('{self._model_size}', {resolved_device}/{resolved_compute}) "
-                f"로드에 실패했습니다: {exc}"
+                f"Failed to load local Whisper model ('{self._model_size}', "
+                f"{resolved_device}/{resolved_compute}): {exc}"
             ) from exc
 
     def _run_inference(
@@ -211,7 +210,7 @@ class LocalWhisperProvider(STTProvider):
         except (ProviderNotAvailableError, ProviderExecutionError):
             raise
         except Exception as exc:
-            raise ProviderExecutionError(f"로컬 STT 추론 중 오류가 발생했습니다: {exc}") from exc
+            raise ProviderExecutionError(f"Local STT inference failed: {exc}") from exc
 
     def transcribe_file(
         self,
@@ -223,7 +222,7 @@ class LocalWhisperProvider(STTProvider):
         try:
             samples, audio_info = self._loader.load_pcm(audio_path, sample_rate=16000)
         except AudioLoadError as exc:
-            raise ProviderExecutionError(f"오디오 파일 로드에 실패했습니다: {exc}") from exc
+            raise ProviderExecutionError(f"Failed to load audio file: {exc}") from exc
 
         return self._run_inference(
             samples,
@@ -242,9 +241,9 @@ class LocalWhisperProvider(STTProvider):
         prompt: str | None = None,
     ) -> TranscriptResult:
         if samples.size == 0:
-            raise ProviderExecutionError("변환할 PCM 오디오 샘플이 비어 있습니다.")
+            raise ProviderExecutionError("PCM audio buffer cannot be empty.")
         if sample_rate <= 0:
-            raise ProviderExecutionError(f"샘플레이트는 양수여야 합니다: {sample_rate}")
+            raise ProviderExecutionError(f"Sample rate must be positive: {sample_rate}")
 
         mono = np.asarray(samples, dtype=np.float32).reshape(-1)
         resampled = _resample_linear(mono, sample_rate, 16000)

@@ -1,4 +1,4 @@
-"""로컬 웹 UI 서버 실행 CLI (`audio2text-web`)."""
+"""CLI entrypoint for the local web UI server (`audio2text-web`)."""
 
 from __future__ import annotations
 
@@ -17,12 +17,12 @@ from audio2text.web.server import create_app
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="audio2text-web",
-        description="audio2text 로컬 웹 UI 서버를 실행합니다.",
+        description="Start the local audio2text web UI server.",
     )
-    parser.add_argument("--host", default=None, help="바인딩 호스트 (기본: 127.0.0.1)")
-    parser.add_argument("--port", type=int, default=None, help="포트 번호 (기본: 8765)")
-    parser.add_argument("--open", action="store_true", help="실행 시 기본 브라우저 자동 열기")
-    parser.add_argument("--env-dir", default=None, help=".env / .env.local 디렉터리 경로")
+    parser.add_argument("--host", default=None, help="Bind host (default: 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=None, help="Bind port (default: 8765)")
+    parser.add_argument("--open", action="store_true", help="Open default browser on startup")
+    parser.add_argument("--env-dir", default=None, help="Directory containing .env / .env.local")
     return parser
 
 
@@ -44,7 +44,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.open:
         webbrowser.open(url)
 
-    print(f"audio2text 로컬 웹 UI 실행 중: {url}", file=sys.stderr)
+    print(f"audio2text local web UI running at: {url}", file=sys.stderr)
     uvicorn.run(app, host=host, port=port_raw, log_level="info", log_config=None)
     return 0
 

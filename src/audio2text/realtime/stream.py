@@ -1,8 +1,4 @@
-"""실시간 오디오 캡처 + VAD + STT 통합 스트리밍 엔진 모듈.
-
-오디오 캡처 백엔드와 STT 프로바이더를 의존성 주입으로 받아 채널별('me' / 'remote')
-VAD 분할과 실시간 원문 세그먼트 스트리밍을 수행합니다.
-"""
+"""Real-time audio capture + VAD + STT streaming coordinator."""
 
 from __future__ import annotations
 
@@ -26,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 
 class RealtimeTranscriber:
-    """실시간 음성 입력을 세그먼트 단위로 변환해 콜백으로 전달하는 스트리머."""
+    """Streams live audio through per-channel VAD and an STTProvider."""
 
     def __init__(
         self,
@@ -100,7 +96,7 @@ class RealtimeTranscriber:
                 language=self._language,
             )
         except ProviderError as exc:
-            logger.warning("실시간 STT 발화 처리 오류: %s", exc)
+            logger.warning("Real-time STT error: %s", exc)
             if self._on_error is not None:
                 self._on_error(exc)
             return
@@ -126,7 +122,7 @@ class RealtimeTranscriber:
                 try:
                     self._on_segment(event)
                 except Exception as exc:
-                    logger.exception("on_segment 콜백 실행 중 오류 발생: %s", exc)
+                    logger.exception("Error in on_segment callback: %s", exc)
 
     def _worker_loop(self) -> None:
         while True:
@@ -141,7 +137,7 @@ class RealtimeTranscriber:
                 self._work_queue.task_done()
 
     def start(self) -> None:
-        """실시간 캡처 및 백그라운드 STT 워커를 시작합니다."""
+        """Start audio capture and the background STT worker."""
         if self._running:
             return
         self._running = True
@@ -155,13 +151,12 @@ class RealtimeTranscriber:
             self._work_queue.put(None)
             if self._worker_thread is not None:
                 self._worker_thread.join(timeout=2.0)
-            raise AudioCaptureError(f"실시간 음성 인식을 시작하지 못했습니다: {exc}") from exc
+            raise AudioCaptureError(f"Failed to start real-time transcription: {exc}") from exc
 
     def stop(self) -> TranscriptResult:
-        """캡처를 중단하고 남은 발화를 모두 처리한 뒤 전체 TranscriptResult를 반환합니다."""
+        """Stop capture, flush buffered speech, and return the accumulated TranscriptResult."""
         if self._running:
             self._capture.stop()
-            # 채널별 잔여 VAD 버퍼 플러시
             for channel, vad in list(self._vads.items()):
                 remaining = vad.flush()
                 if remaining is not None:
@@ -175,7 +170,7 @@ class RealtimeTranscriber:
         return self.get_transcript_result()
 
     def get_transcript_result(self) -> TranscriptResult:
-        """현재까지 누적된 모든 세그먼트를 표준 TranscriptResult로 반환합니다."""
+        """Return all accumulated segments as a standard TranscriptResult."""
         with self._segments_lock:
             segments = sorted(self._segments, key=lambda seg: seg.start)
         duration = max(

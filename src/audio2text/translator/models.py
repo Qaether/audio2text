@@ -1,4 +1,4 @@
-"""독립 번역 모듈 전용 데이터 계약."""
+"""Data contracts for the standalone translation module."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from audio2text.models import TranscriptSegment
 
 @dataclass(slots=True)
 class TranslationResult:
-    """단일 텍스트 번역 결과."""
+    """Result of translating a single text string."""
 
     source_text: str
     translated_text: str
@@ -32,7 +32,7 @@ class TranslationResult:
 
 @dataclass(slots=True)
 class TranslatedSegment:
-    """원문 TranscriptSegment에 번역 결과를 결합한 세그먼트."""
+    """Original TranscriptSegment paired with its translated text."""
 
     segment: TranscriptSegment
     translated_text: str

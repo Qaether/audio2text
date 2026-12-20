@@ -1,7 +1,7 @@
-"""고수준 STT 파이프라인 파사드 모듈.
+"""High-level STT pipeline facade.
 
-독립된 AudioLoader, STTProvider, Export 포매터를 조합하여 단일 파일 및 폴더
-일괄 처리 인터페이스를 제공합니다. 각 하위 모듈은 파사드 없이도 단독 실행 가능합니다.
+Composes standalone AudioLoader, STTProvider, and Export formatters for single-file,
+PCM buffer, and batch directory transcription.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from audio2text.providers.hybrid import create_stt_provider
 
 
 class Transcriber:
-    """오디오 파일 및 PCM 버퍼에서 원문 텍스트를 추출하는 고수준 파사드."""
+    """High-level facade for extracting original-language text from audio."""
 
     def __init__(
         self,
@@ -42,7 +42,7 @@ class Transcriber:
         language: str | None = None,
         prompt: str | None = None,
     ) -> TranscriptResult:
-        """단일 오디오/영상 파일에서 원문 텍스트를 추출합니다."""
+        """Transcribe a single audio or video file."""
         effective_lang = (
             validate_language_code(language, allow_auto=True)
             if language is not None
@@ -63,7 +63,7 @@ class Transcriber:
         language: str | None = None,
         prompt: str | None = None,
     ) -> TranscriptResult:
-        """메모리 상의 PCM 배열을 원문 텍스트로 변환합니다."""
+        """Transcribe an in-memory float32 mono PCM array."""
         effective_lang = (
             validate_language_code(language, allow_auto=True)
             if language is not None
@@ -87,7 +87,7 @@ class Transcriber:
         formats: tuple[str, ...] | list[str] = ("txt",),
         on_progress: Callable[[Path, int, int], None] | None = None,
     ) -> list[TranscriptResult]:
-        """단일 파일 또는 디렉터리 내 모든 오디오 파일을 일괄 변환합니다."""
+        """Batch-transcribe a file or directory of audio files."""
         files = discover_audio_files(target, recursive=recursive)
         results: list[TranscriptResult] = []
         total = len(files)

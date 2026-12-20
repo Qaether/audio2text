@@ -1,4 +1,4 @@
-"""OpenAI Chat Completions 기반 클라우드 미팅 메모 생성 프로바이더."""
+"""OpenAI Chat Completions cloud meeting notes summarizer."""
 
 from __future__ import annotations
 
@@ -17,13 +17,13 @@ from audio2text.translator.models import TranslatedSegment
 
 
 def _supports_temperature(model: str) -> bool:
-    """GPT-5/6 및 o-시리즈 추론 계열은 temperature 파라미터를 생략합니다."""
+    """Omit temperature for GPT-5/6 and o-series reasoning families."""
     lower = model.strip().lower()
     return not lower.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4"))
 
 
 class OpenAISummarizer(SummarizerProvider):
-    """OpenAI API 기반 구조화 미팅 메모 생성기."""
+    """Structured meeting notes generator powered by OpenAI."""
 
     def __init__(
         self,
@@ -63,12 +63,12 @@ class OpenAISummarizer(SummarizerProvider):
             return self._client
         if not self._api_key:
             raise ProviderNotAvailableError(
-                "미팅 메모 생성을 위한 OPENAI_API_KEY가 설정되어 있지 않습니다."
+                "OPENAI_API_KEY is not set for meeting notes summarization."
             )
         try:
             from openai import OpenAI
         except ImportError as exc:
-            raise ProviderNotAvailableError("'openai' 패키지가 설치되어 있지 않습니다.") from exc
+            raise ProviderNotAvailableError("'openai' package is not installed.") from exc
         self._client = OpenAI(api_key=self._api_key, timeout=self._timeout)
         return self._client
 
@@ -82,9 +82,9 @@ class OpenAISummarizer(SummarizerProvider):
     ) -> MeetingMemo:
         target = validate_language_code(target_language, allow_auto=False)
         dialogue = format_transcript_for_summary(transcript, translated_segments)
-        default_title = title or "미팅 메모"
+        default_title = title or "Meeting Notes"
         if not dialogue:
-            raise SummarizationError("미팅 메모를 생성할 회의 내용이 비어 있습니다.")
+            raise SummarizationError("Transcript content is empty; cannot generate meeting notes.")
 
         client = self._get_client()
         system_prompt = (
@@ -123,17 +123,17 @@ class OpenAISummarizer(SummarizerProvider):
             response = client.chat.completions.create(**req_kwargs)
             raw_content = response.choices[0].message.content if response.choices else ""
             if not raw_content:
-                raise SummarizationError("OpenAI 미팅 메모 응답이 비어 있습니다.")
+                raise SummarizationError("OpenAI meeting notes response was empty.")
         except conn_errors as exc:
-            raise ProviderNotAvailableError(f"OpenAI 미팅 메모 API 연결 실패: {exc}") from exc
+            raise ProviderNotAvailableError(f"OpenAI summarization API connection failed: {exc}") from exc
         except api_errors as exc:
-            raise SummarizationError(f"OpenAI 미팅 메모 API 오류: {exc}") from exc
+            raise SummarizationError(f"OpenAI summarization API error: {exc}") from exc
         except (ProviderNotAvailableError, SummarizationError):
             raise
         except (ConnectionError, TimeoutError) as exc:
-            raise ProviderNotAvailableError(f"네트워크 연결 실패: {exc}") from exc
+            raise ProviderNotAvailableError(f"Network connection failed: {exc}") from exc
         except Exception as exc:
-            raise SummarizationError(f"OpenAI 미팅 메모 생성 중 오류: {exc}") from exc
+            raise SummarizationError(f"OpenAI meeting notes generation failed: {exc}") from exc
 
         return parse_memo_json(
             str(raw_content),

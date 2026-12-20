@@ -9,6 +9,7 @@ import pytest
 from audio2text.config import (
     DEFAULT_SOURCE_LANGUAGE_PRESETS,
     DEFAULT_TARGET_LANGUAGE,
+    DEFAULT_TARGET_LANGUAGE_PRESETS,
     TranscribeConfig,
     load_env_values,
     validate_language_code,
@@ -26,7 +27,8 @@ def test_validate_language_code_supports_extensible_iso_codes() -> None:
     # 프리셋에 없는 언어도 ISO 639-1이면 확장 허용
     assert validate_language_code("fr") == "fr"
     assert validate_language_code("es") == "es"
-    assert DEFAULT_SOURCE_LANGUAGE_PRESETS == ("en", "ja", "zh")
+    assert DEFAULT_SOURCE_LANGUAGE_PRESETS == ("en", "ko", "ja", "zh", "fr", "es", "de")
+    assert DEFAULT_TARGET_LANGUAGE_PRESETS == ("ko", "en", "zh", "ja", "fr", "es", "de")
     assert DEFAULT_TARGET_LANGUAGE == "ko"
 
 

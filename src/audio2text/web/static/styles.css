@@ -26,9 +26,11 @@ body {
 }
 
 .app-shell {
-  max-width: 1280px;
-  margin: 0 auto;
-  padding: 16px;
+  width: 100%;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 20px;
 }
 
 .topbar {
@@ -164,7 +166,7 @@ body {
   color: #fff;
 }
 
-/* 마우스 호버 시 즉시 표시되는 깔끔한 커스텀 툴팁 */
+/* Instant custom hover tooltips */
 .has-tooltip {
   position: relative;
 }
@@ -277,7 +279,10 @@ button:disabled {
 }
 
 .tab-panel.active {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
 }
 
 .card {
@@ -348,6 +353,17 @@ button:disabled {
   display: grid;
   grid-template-columns: 1.35fr 1fr;
   gap: 14px;
+  flex: 1;
+  min-height: 0;
+  align-items: stretch;
+}
+
+.stream-card,
+.memo-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin-bottom: 0;
 }
 
 @media (max-width: 900px) {
@@ -375,7 +391,9 @@ button:disabled {
 }
 
 .caption-feed {
-  height: 440px;
+  flex: 1;
+  min-height: 360px;
+  max-height: calc(100vh - 280px);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -468,7 +486,9 @@ button:disabled {
 }
 
 .memo-viewer {
-  height: 440px;
+  flex: 1;
+  min-height: 360px;
+  max-height: calc(100vh - 280px);
   overflow-y: auto;
   background: var(--surface-2);
   border: 1px solid var(--border);
@@ -486,7 +506,7 @@ button:disabled {
   font-size: 0.9rem;
 }
 
-/* 데스크톱 '항상 위' 미니 자막 오버레이 모드 */
+/* Always-on-top compact live caption overlay mode */
 body.overlay-mode .app-shell {
   max-width: none;
   padding: 8px;
