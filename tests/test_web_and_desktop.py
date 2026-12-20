@@ -285,3 +285,17 @@ def test_desktop_embedded_web_server_lifecycle() -> None:
         assert resp.json()["status"] == "ok"
     finally:
         server.stop()
+
+
+def test_pythonw_headless_stdio_guard(monkeypatch: Any) -> None:
+    import sys
+
+    from audio2text.desktop.launcher import _ensure_stdio_streams
+
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    _ensure_stdio_streams()
+    assert sys.stdout is not None
+    assert sys.stderr is not None
+    sys.stdout.close()
+    sys.stderr.close()

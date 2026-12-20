@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import socket
 import sys
 import threading
@@ -19,6 +20,14 @@ import uvicorn
 
 from audio2text.exceptions import WebServerError
 from audio2text.web.server import create_app
+
+
+def _ensure_stdio_streams() -> None:
+    """Windows pythonw.exe 실행 시 sys.stdout/sys.stderr가 None인 환경에서 로깅 크래시를 방지합니다."""
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
 
 def find_free_port(host: str = "127.0.0.1") -> int:
@@ -58,6 +67,7 @@ class EmbeddedWebServer:
             host=self.host,
             port=self.port,
             log_level="warning",
+            log_config=None,
         )
         self._server = uvicorn.Server(config)
         self._thread = threading.Thread(target=self._server.run, daemon=True)
@@ -114,6 +124,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    _ensure_stdio_streams()
     parser = build_parser()
     args = parser.parse_args(argv)
 

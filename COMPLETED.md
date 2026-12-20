@@ -74,3 +74,4 @@
 | 2026-12-20 | OpenAI 계정 모델 실시간 조회 & 드롭다운 선택 UI | `discover_openai_models()` (`/v1/models` 실시간 조회 + 추천 프리셋 13+종 병합) 및 `<select>` + `<optgroup>` + `직접 입력...` UI 적용, `uv run pytest` **35/35 통과** |
 | 2026-12-20 | 상단 바 아이콘 전용화 & 호버 툴팁 적용 | [GEMINI.md](./GEMINI.md) 규칙 2.6 추가, 상단 바 불필요 텍스트 제거 후 SVG 아이콘 버튼(연결 상태·모델·화면 초기화·미니모드·설정) + 커스텀 호버 툴팁 적용 |
 | 2026-12-20 | GPT-6 세대 기본 모델 업그레이드 | OpenAI 공식 모델 문서 비교 후 STT `gpt-transcribe` 유지, 번역 `gpt-6-luna`($0.10/$0.50), 미팅 메모 `gpt-6.1-terra`($1.00/$5.00)로 기본값·프리셋 업그레이드 및 실호출 검증 완료 |
+| 2026-12-21 | Windows/macOS 원클릭 설치·더블클릭 런처 | `scripts/install_windows.ps1`, `launch_windows.vbs`, `update_windows.ps1`, `install_macos.sh`, `update_macos.sh`, `.gitattributes` 추가 및 `pythonw` 헤드리스 안전 처리 반영 |

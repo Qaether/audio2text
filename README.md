@@ -12,6 +12,29 @@
 
 Python 3.12 및 [`uv`](https://docs.astral.sh/uv/)를 권장합니다. (시스템 `ffmpeg` 별도 설치 불필요)
 
+### 원클릭 설치 및 바탕화면 아이콘 생성 (Windows / MacBook 추천)
+
+**Windows (PowerShell):**
+```powershell
+git clone https://github.com/Qaether/audio2text.git
+cd audio2text
+powershell -ExecutionPolicy Bypass -File .\scripts\install_windows.ps1
+```
+→ 바탕화면에 **`audio2text`**(전체 앱) 및 **`audio2text 자막 미니창`**(항상 위 오버레이) 바로가기가 생성됩니다. 이후 `uv` 없이 더블클릭으로 바로 실행하세요.
+업데이트 시: `powershell -ExecutionPolicy Bypass -File .\scripts\update_windows.ps1`
+
+**MacBook (터미널):**
+```bash
+git clone https://github.com/Qaether/audio2text.git
+cd audio2text
+bash ./scripts/install_macos.sh
+```
+→ 바탕화면에 더블클릭 실행기 **`audio2text.command`** / **`audio2text_자막미니창.command`**가 생성됩니다.
+업데이트 시: `bash ./scripts/update_macos.sh`
+*(MacBook에서 온라인 회의 상대방 스피커 소리도 캡처하려면 `brew install blackhole-2ch` 1회 설치)*
+
+### 수동 설치
+
 ```powershell
 # Phase 1 핵심 모듈만 설치
 uv sync --python 3.12

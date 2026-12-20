@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import webbrowser
 from collections.abc import Sequence
@@ -26,6 +27,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
     parser = build_parser()
     args = parser.parse_args(argv)
     env = load_env_values(args.env_dir)
@@ -39,7 +45,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         webbrowser.open(url)
 
     print(f"audio2text 로컬 웹 UI 실행 중: {url}", file=sys.stderr)
-    uvicorn.run(app, host=host, port=port_raw, log_level="info")
+    uvicorn.run(app, host=host, port=port_raw, log_level="info", log_config=None)
     return 0
 
 
