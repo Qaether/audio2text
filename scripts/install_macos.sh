@@ -42,17 +42,7 @@ exec "${REPO_ROOT}/.venv/bin/audio2text-app" --browser-fallback --env-dir "${REP
 EOF
 chmod +x "${APP_CMD}"
 
-OVERLAY_CMD="${DESKTOP_DIR}/audio2text_mini_captions.command"
-cat > "${OVERLAY_CMD}" <<EOF
-#!/usr/bin/env bash
-set -euo pipefail
-cd "${REPO_ROOT}"
-exec "${REPO_ROOT}/.venv/bin/audio2text-app" --always-on-top --overlay --browser-fallback --env-dir "${REPO_ROOT}"
-EOF
-chmod +x "${OVERLAY_CMD}"
-
 echo "  -> Created: ${APP_CMD}"
-echo "  -> Created: ${OVERLAY_CMD}"
 echo ""
 echo "Setup complete! Double-click audio2text.command on your Desktop to launch."
 echo "(Tip) To capture remote meeting speaker audio on macOS, run: brew install blackhole-2ch"

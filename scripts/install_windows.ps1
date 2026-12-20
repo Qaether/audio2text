@@ -5,9 +5,8 @@
     1) Installs uv automatically if not found
     2) Syncs Python 3.12 virtual environment and all extras (Phases 1-3)
     3) Copies .env.example to .env.local if .env.local does not exist
-    4) Creates console-free Desktop shortcuts:
-       - audio2text.lnk (Full Desktop App)
-       - audio2text Mini Captions.lnk (Always-on-top live captions)
+    4) Creates a single console-free Desktop shortcut:
+       - audio2text.lnk (Full Desktop App, includes Mini Caption Mode toggle)
 #>
 
 $ErrorActionPreference = "Stop"
@@ -56,12 +55,6 @@ try {
             Args = "//nologo `"$VbsPath`" app"
             Desc = "audio2text Real-Time Meeting Translation & Notes"
             Icon = "$env:SystemRoot\System32\shell32.dll,168"
-        },
-        @{
-            Name = "audio2text Mini Captions.lnk"
-            Args = "//nologo `"$VbsPath`" overlay"
-            Desc = "audio2text Always-on-Top Live Caption Overlay"
-            Icon = "$env:SystemRoot\System32\shell32.dll,24"
         }
     )
 

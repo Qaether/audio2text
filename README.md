@@ -36,9 +36,7 @@ git clone https://github.com/Qaether/audio2text.git
 cd audio2text
 powershell -ExecutionPolicy Bypass -File .\scripts\install_windows.ps1
 ```
-This installs dependencies, creates `.env.local` if missing, and adds two console-free Desktop shortcuts:
-- `audio2text` (full desktop app)
-- `audio2text Mini Captions` (always-on-top mini caption window)
+This installs dependencies, creates `.env.local` if missing, and adds a console-free **`audio2text`** shortcut to your Desktop (Mini Caption Mode is built into the top bar).
 
 To update later:
 ```powershell
@@ -51,7 +49,7 @@ git clone https://github.com/Qaether/audio2text.git
 cd audio2text
 bash ./scripts/install_macos.sh
 ```
-This installs dependencies, creates `.env.local` if missing, and creates double-click `.command` launchers on your Desktop.
+This installs dependencies, creates `.env.local` if missing, and creates a double-click **`audio2text.command`** launcher on your Desktop.
 *(Optional: To capture remote meeting speaker audio on macOS, install a virtual audio driver once: `brew install blackhole-2ch`.)*
 
 To update later:
