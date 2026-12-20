@@ -13,6 +13,7 @@ Tracks milestone completion and test verification results for `audio2text`. Upda
 | **Phase 2: Real-Time Capture · Translation · Meeting Notes** | ✅ Done | 3 / 3 |
 | **Phase 3: Local Web UI, Settings & Desktop Wrapper** | ✅ Done | 2 / 2 |
 | **Phase 4: Multi-Speaker Diarization Plugin (`diarization`)** | ✅ Done | 1 / 1 |
+| **Phase 5: Local Meeting History Archive & Speaker Rename (`history`)** | ✅ Done | 1 / 1 |
 
 ---
 
@@ -59,6 +60,12 @@ Tracks milestone completion and test verification results for `audio2text`. Upda
 
 ---
 
+## Phase 5 — Local Meeting History Archive & Speaker Rename (`history`)
+
+- [x] **5.1** Standalone `history` store (`HistoryStore`, `MeetingRecord`, `MeetingRecordSummary`, atomic JSON archive in `.audio2text_history/`), REST API (`/api/history` list/search/detail/rename-speakers/delete), auto-save on completed live meetings & file transcriptions, and History icon tab with inline speaker rename & re-export UI (2026-12-21)
+
+---
+
 ## Verification & Change Log
 
 | Date | Milestone | Verification / Notes |
@@ -75,3 +82,4 @@ Tracks milestone completion and test verification results for `audio2text`. Upda
 | 2026-12-21 | Exception & Error Handling Audit | Eliminated all silent `except ...: pass` blocks across `src/audio2text/`, hardened `web/cli.py`, `/api/health`, WASAPI loopback thread, async translation recovery, and `app.js` WS/clipboard error handling; `uv run --no-sync pytest` **37/37 passed** |
 | 2026-12-21 | Full Code Review Fixes & Hardening | Added local Origin CSRF/WebSocket guard (`server.py`), fixed DOM XSS (`app.js`), guaranteed `stop_meeting()` cleanup & concurrent `start_meeting()` guard (`session.py`), added app-scoped `LocalWhisperProvider` cache and 5-minute OpenAI/Ollama presets TTL cache + `force_refresh`, streamed file uploads with 500 MB limit (`HTTP 413`), fixed headless `pythonw` `--browser-fallback` stdin wait (`launcher.py`), handled `uvicorn` `SystemExit` (`web/cli.py`), hardened `HybridSummarizerProvider` fallback callback, and tightened extractive `_ACTION_CUES`; `uv run --no-sync pytest` **44/44 passed** |
 | 2026-12-21 | Phase 4 Complete (`diarization`) | Added standalone `diarization/` plugin module (`AcousticDiarizer` pure-NumPy MFCC/pitch clustering, optional `PyannoteDiarizer`, `HybridDiarizerProvider`, `align_speakers`), opt-in CLI (`--diarize`, `--num-speakers`, `--diarize-mode`) and Web UI (`Identify Speakers`) integration; `uv run --no-sync pytest` **49/49 passed** |
+| 2026-12-21 | Phase 5 Complete (`history` & Speaker Rename) | Added standalone `history/` JSON archive module (`HistoryStore`, `MeetingRecord`, `HistoryError`), auto-save on live meeting stop & file transcription, `/api/history` CRUD + `PATCH /speakers` endpoints, and Web UI History tab with search, speaker renaming, and re-export; `uv run --no-sync pytest` **51/51 passed** |

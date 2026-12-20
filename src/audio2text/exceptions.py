@@ -70,5 +70,9 @@ class DiarizationError(Audio2TextError):
     """Raised when speaker diarization fails."""
 
 
+class HistoryError(Audio2TextError):
+    """Raised when saving, loading, searching, or updating local meeting history fails."""
+
+
 class WebServerError(Audio2TextError):
     """Raised when starting or running the local web server or desktop wrapper fails."""

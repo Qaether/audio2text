@@ -402,6 +402,9 @@
     document.querySelectorAll(".tab-panel").forEach((p) => {
       p.classList.toggle("active", p.id === `tab-${tabName}`);
     });
+    if (tabName === "history") {
+      loadHistory(historySearchInput ? historySearchInput.value : "");
+    }
   }
 
   function resetLiveViewUI() {
@@ -783,6 +786,236 @@
       showNotice(err.message);
       settingsStatus.textContent = "Reset Error";
     }
+  });
+
+  const historySearchInput = document.getElementById("historySearchInput");
+  const refreshHistoryBtn = document.getElementById("refreshHistoryBtn");
+  const historyList = document.getElementById("historyList");
+  const historyDetailTitle = document.getElementById("historyDetailTitle");
+  const historyDetailMeta = document.getElementById("historyDetailMeta");
+  const historyExportBtns = document.querySelectorAll("[data-history-export]");
+  const deleteHistoryBtn = document.getElementById("deleteHistoryBtn");
+  const historySpeakerBar = document.getElementById("historySpeakerBar");
+  const historySpeakerInputs = document.getElementById("historySpeakerInputs");
+  const applySpeakerRenameBtn = document.getElementById("applySpeakerRenameBtn");
+  const historyTranscriptFeed = document.getElementById("historyTranscriptFeed");
+  const historyMemoViewer = document.getElementById("historyMemoViewer");
+
+  let activeHistoryRecord = null;
+
+  function renderHistoryDetail(record) {
+    activeHistoryRecord = record;
+    if (!record) {
+      historyDetailTitle.textContent = "Select a saved meeting";
+      historyDetailMeta.textContent = "";
+      historySpeakerBar.classList.add("hidden");
+      historyTranscriptFeed.innerHTML =
+        '<p class="empty-hint">Choose a meeting from the left list to view its transcript, translations, and speakers.</p>';
+      historyMemoViewer.textContent = "Meeting notes for the selected archive will appear here.";
+      historyExportBtns.forEach((btn) => {
+        btn.disabled = true;
+      });
+      deleteHistoryBtn.disabled = true;
+      return;
+    }
+
+    historyDetailTitle.textContent = record.title || "Untitled Meeting";
+    const metaParts = [
+      record.source_type === "file" ? "Audio File" : "Live Meeting",
+      (record.created_at || "").replace("T", " ").replace("Z", " UTC"),
+      record.language ? `Lang: ${record.language}` : "",
+    ].filter(Boolean);
+    historyDetailMeta.textContent = metaParts.join(" · ");
+
+    const exportsMap = record.exports || {};
+    historyExportBtns.forEach((btn) => {
+      const fmt = btn.dataset.historyExport;
+      btn.disabled = !exportsMap[fmt];
+    });
+    deleteHistoryBtn.disabled = false;
+
+    const speakers = Array.isArray(record.speakers) ? record.speakers : [];
+    historySpeakerInputs.innerHTML = "";
+    if (speakers.length > 0) {
+      historySpeakerBar.classList.remove("hidden");
+      speakers.forEach((spk) => {
+        const chip = document.createElement("label");
+        chip.className = "speaker-rename-chip";
+        const span = document.createElement("span");
+        span.textContent = `${spk} →`;
+        const input = document.createElement("input");
+        input.type = "text";
+        input.value = spk;
+        input.dataset.originalSpeaker = spk;
+        chip.appendChild(span);
+        chip.appendChild(input);
+        historySpeakerInputs.appendChild(chip);
+      });
+    } else {
+      historySpeakerBar.classList.add("hidden");
+    }
+
+    historyTranscriptFeed.innerHTML = "";
+    const translations = Array.isArray(record.translations) ? record.translations : [];
+    const segments = record.transcript && Array.isArray(record.transcript.segments) ? record.transcript.segments : [];
+    if (translations.length > 0) {
+      translations.forEach((item) => appendCaption(historyTranscriptFeed, item));
+    } else if (segments.length > 0) {
+      segments.forEach((seg) => appendCaption(historyTranscriptFeed, { segment: seg }));
+    } else {
+      const fallback = document.createElement("div");
+      fallback.className = "caption-item";
+      fallback.textContent = record.transcript?.text || "(No transcript segments)";
+      historyTranscriptFeed.appendChild(fallback);
+    }
+
+    if (record.memo && record.memo.markdown) {
+      historyMemoViewer.textContent = record.memo.markdown;
+    } else {
+      historyMemoViewer.textContent = "No meeting notes were saved for this record.";
+    }
+  }
+
+  async function openHistoryRecord(recordId) {
+    try {
+      const res = await fetch(`/api/history/${encodeURIComponent(recordId)}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Failed to load meeting record");
+      renderHistoryDetail(data);
+      historyList.querySelectorAll(".history-item").forEach((el) => {
+        el.classList.toggle("active", el.dataset.recordId === recordId);
+      });
+    } catch (err) {
+      showNotice(err.message);
+    }
+  }
+
+  async function loadHistory(query = "") {
+    try {
+      const params = new URLSearchParams();
+      if (query && query.trim()) params.set("q", query.trim());
+      const res = await fetch(`/api/history${params.toString() ? `?${params.toString()}` : ""}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Failed to load meeting history");
+
+      const items = Array.isArray(data.items) ? data.items : [];
+      historyList.innerHTML = "";
+      if (items.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "empty-hint";
+        empty.textContent = query
+          ? "No saved meetings match your search."
+          : "No saved meetings yet. Completed live meetings and audio transcriptions are archived here automatically.";
+        historyList.appendChild(empty);
+        return;
+      }
+
+      items.forEach((item) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "history-item";
+        btn.dataset.recordId = item.id;
+        if (activeHistoryRecord && activeHistoryRecord.id === item.id) {
+          btn.classList.add("active");
+        }
+
+        const titleEl = document.createElement("div");
+        titleEl.className = "history-item-title";
+        titleEl.textContent = item.title;
+
+        const metaEl = document.createElement("div");
+        metaEl.className = "history-item-meta";
+        const typeSpan = document.createElement("span");
+        const spkCount = Array.isArray(item.speakers) && item.speakers.length ? ` · ${item.speakers.length} spk` : "";
+        typeSpan.textContent = `${item.source_type === "file" ? "File" : "Live"}${spkCount}`;
+        const dateSpan = document.createElement("span");
+        dateSpan.textContent = (item.created_at || "").slice(0, 16).replace("T", " ");
+        metaEl.appendChild(typeSpan);
+        metaEl.appendChild(dateSpan);
+
+        btn.appendChild(titleEl);
+        btn.appendChild(metaEl);
+
+        if (item.preview) {
+          const prevEl = document.createElement("div");
+          prevEl.className = "history-item-preview";
+          prevEl.textContent = item.preview;
+          btn.appendChild(prevEl);
+        }
+
+        btn.addEventListener("click", () => openHistoryRecord(item.id));
+        historyList.appendChild(btn);
+      });
+    } catch (err) {
+      showNotice(err.message);
+    }
+  }
+
+  refreshHistoryBtn.addEventListener("click", () => {
+    loadHistory(historySearchInput.value);
+  });
+
+  let historySearchTimer = null;
+  historySearchInput.addEventListener("input", () => {
+    if (historySearchTimer) clearTimeout(historySearchTimer);
+    historySearchTimer = setTimeout(() => loadHistory(historySearchInput.value), 200);
+  });
+
+  applySpeakerRenameBtn.addEventListener("click", async () => {
+    if (!activeHistoryRecord) return;
+    const mapping = {};
+    historySpeakerInputs.querySelectorAll("input[data-original-speaker]").forEach((inp) => {
+      const orig = inp.dataset.originalSpeaker;
+      const next = inp.value.trim();
+      if (orig && next && orig !== next) {
+        mapping[orig] = next;
+      }
+    });
+    if (Object.keys(mapping).length === 0) {
+      showNotice("Edit at least one speaker name before applying.");
+      return;
+    }
+    try {
+      const res = await fetch(`/api/history/${encodeURIComponent(activeHistoryRecord.id)}/speakers`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mapping }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Failed to rename speakers");
+      renderHistoryDetail(data);
+      loadHistory(historySearchInput.value);
+      showNotice("Speaker names updated and saved.");
+    } catch (err) {
+      showNotice(err.message);
+    }
+  });
+
+  deleteHistoryBtn.addEventListener("click", async () => {
+    if (!activeHistoryRecord) return;
+    const targetId = activeHistoryRecord.id;
+    try {
+      const res = await fetch(`/api/history/${encodeURIComponent(targetId)}`, { method: "DELETE" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Failed to delete record");
+      renderHistoryDetail(null);
+      loadHistory(historySearchInput.value);
+      showNotice("Saved meeting deleted.");
+    } catch (err) {
+      showNotice(err.message);
+    }
+  });
+
+  historyExportBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (!activeHistoryRecord || !activeHistoryRecord.exports) return;
+      const fmt = btn.dataset.historyExport;
+      const content = activeHistoryRecord.exports[fmt];
+      if (!content) return;
+      const stem = (activeHistoryRecord.title || "meeting").replace(/\s+/g, "_");
+      const ext = fmt === "markdown" ? "md" : fmt;
+      downloadText(`${stem}.${ext}`, content);
+    });
   });
 
   refreshModelsBtn.addEventListener("click", async () => {

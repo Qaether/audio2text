@@ -75,6 +75,10 @@ flowchart LR
 - Standalone plugin module (`diarization/`: `AcousticDiarizer` pure-NumPy offline MFCC/pitch clustering + optional `PyannoteDiarizer` neural adapter + `HybridDiarizerProvider` + `align_speakers`) populating `TranscriptSegment.speaker` for single-file and offline multi-speaker recordings without altering existing pipelines
 - Opt-in integration in CLI (`--diarize`, `--num-speakers`, `--diarize-mode`) and Web UI (`Audio File` tab `Identify Speakers`)
 
+### Phase 5 — Local Meeting History Archive & Speaker Rename (`history`) [Completed]
+- Standalone `history` module (`HistoryStore`, `MeetingRecord`, `MeetingRecordSummary`) persisting completed live meetings and file transcriptions atomically in `.audio2text_history/` (excluded from Git)
+- Full-text keyword search, inline speaker label renaming (`Speaker 1` → real attendee names) with automatic export regeneration (`TXT`/`SRT`/`VTT`/`JSON`/`Markdown`), and dedicated icon-first **History** tab in the Web UI
+
 ---
 
 ## 4. Directory Layout
@@ -104,6 +108,7 @@ audio2text/
 │       ├── translator/             # OpenAI, Ollama, hybrid translator
 │       ├── summarizer/             # OpenAI, Ollama, offline extractive, hybrid summarizer
 │       ├── diarization/            # Acoustic & optional pyannote multi-speaker diarization plugin
+│       ├── history/                # Standalone local JSON meeting archive & speaker rename store
 │       ├── web/                    # FastAPI + WebSocket server & zero-CDN static UI
 │       ├── desktop/                # pywebview native window & overlay launcher
 │       ├── pipeline.py             # High-level Transcriber facade

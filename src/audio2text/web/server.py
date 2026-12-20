@@ -27,8 +27,9 @@ from audio2text.config import (
     validate_language_code,
 )
 from audio2text.diarization import DiarizerProvider, create_diarizer
-from audio2text.exceptions import Audio2TextError
+from audio2text.exceptions import Audio2TextError, HistoryError
 from audio2text.formatters.export import format_transcript
+from audio2text.history import HistoryStore, MeetingRecord
 from audio2text.models import TranscriptResult
 from audio2text.pipeline import Transcriber
 from audio2text.providers.base import STTProvider
@@ -97,6 +98,10 @@ class MeetingStopRequest(BaseModel):
     generate_memo: bool = True
 
 
+class SpeakerRenameRequest(BaseModel):
+    mapping: dict[str, str] = Field(..., min_length=1)
+
+
 class SettingsUpdateRequest(BaseModel):
     mode: str | None = None
     prefer: str | None = None
@@ -118,6 +123,7 @@ def create_app(
     *,
     env_dir: str | None = None,
     settings_store: SettingsStore | None = None,
+    history_store: HistoryStore | None = None,
     stt_factory: Callable[[TranscribeConfig, Callable[[str, Exception | None], None] | None], STTProvider]
     | None = None,
     translator_factory: Callable[..., TranslationProvider] | None = None,
@@ -129,6 +135,7 @@ def create_app(
 ) -> FastAPI:
     """Create a FastAPI local web application with dependency injection support."""
     resolved_settings_store = settings_store or SettingsStore(env_dir=env_dir)
+    resolved_history_store = history_store or HistoryStore()
     local_whisper_cache: dict[tuple[str, str, str, bool, int], LocalWhisperProvider] = {}
     presets_cache: dict[tuple[str, str, bool, bool], tuple[float, dict[str, Any]]] = {}
 
@@ -225,6 +232,7 @@ def create_app(
     )
     app.state.session_manager = session_manager
     app.state.settings_store = resolved_settings_store
+    app.state.history_store = resolved_history_store
 
     @app.middleware("http")
     async def local_origin_guard(request: Request, call_next: Callable[..., Any]) -> Any:
@@ -462,18 +470,40 @@ def create_app(
                         )
                         memo_dict = memo.to_dict()
 
+                    exports_dict = {
+                        "txt": format_transcript(transcript, "txt"),
+                        "srt": format_transcript(transcript, "srt"),
+                        "vtt": format_transcript(transcript, "vtt"),
+                        "json": format_transcript(transcript, "json"),
+                        "markdown": memo_dict["markdown"] if memo_dict else None,
+                    }
+
+                    history_id: str | None = None
+                    if transcript.segments or transcript.text:
+                        try:
+                            rec = MeetingRecord(
+                                title=title or Path(file.filename or "Audio Transcription").stem,
+                                source_type="file",
+                                source_name=file.filename,
+                                language=transcript.language,
+                                target_language=norm_target,
+                                transcript=transcript.to_dict(),
+                                translations=translations_list,
+                                memo=memo_dict,
+                                exports=exports_dict,
+                            )
+                            resolved_history_store.save(rec)
+                            history_id = rec.id
+                        except HistoryError as exc:
+                            logger.warning("Failed to auto-save file transcription to history: %s", exc)
+
                     return {
+                        "history_id": history_id,
                         "transcript": transcript.to_dict(),
                         "diarization": diarization_dict,
                         "translations": translations_list,
                         "memo": memo_dict,
-                        "exports": {
-                            "txt": format_transcript(transcript, "txt"),
-                            "srt": format_transcript(transcript, "srt"),
-                            "vtt": format_transcript(transcript, "vtt"),
-                            "json": format_transcript(transcript, "json"),
-                            "markdown": memo_dict["markdown"] if memo_dict else None,
-                        },
+                        "exports": exports_dict,
                         "notices": notices,
                     }
 
@@ -553,12 +583,75 @@ def create_app(
     async def meeting_stop(req: MeetingStopRequest | None = None) -> dict[str, Any]:
         generate_memo = req.generate_memo if req is not None else True
         try:
-            return await asyncio.to_thread(
+            state = await asyncio.to_thread(
                 session_manager.stop_meeting,
                 generate_memo=generate_memo,
             )
+            transcript_dict = state.get("transcript")
+            if isinstance(transcript_dict, dict) and (
+                transcript_dict.get("segments") or transcript_dict.get("text")
+            ):
+                try:
+                    rec = MeetingRecord(
+                        title=str(state.get("title") or "Live Meeting"),
+                        source_type="live",
+                        source_name=str(state.get("source") or "live"),
+                        language=str(transcript_dict.get("language") or "auto"),
+                        target_language=str(state.get("target_language") or DEFAULT_TARGET_LANGUAGE),
+                        transcript=transcript_dict,
+                        translations=list(state.get("entries") or []),
+                        memo=state.get("memo"),
+                    )
+                    await asyncio.to_thread(resolved_history_store.save, rec)
+                    state["history_id"] = rec.id
+                except HistoryError as exc:
+                    logger.warning("Failed to auto-save live meeting to history: %s", exc)
+            return state
         except Audio2TextError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/history")
+    async def list_history(q: str | None = None, limit: int = 100) -> dict[str, Any]:
+        try:
+            items = await asyncio.to_thread(
+                resolved_history_store.list_summaries,
+                query=q,
+                limit=limit,
+            )
+            return {"items": [item.to_dict() for item in items]}
+        except HistoryError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/history/{record_id}")
+    async def get_history_record(record_id: str) -> dict[str, Any]:
+        try:
+            record = await asyncio.to_thread(resolved_history_store.get, record_id)
+            return record.to_dict()
+        except HistoryError as exc:
+            status = 404 if "not found" in str(exc).lower() else 400
+            raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+    @app.patch("/api/history/{record_id}/speakers")
+    async def rename_history_speakers(record_id: str, req: SpeakerRenameRequest) -> dict[str, Any]:
+        try:
+            updated = await asyncio.to_thread(
+                resolved_history_store.rename_speakers,
+                record_id,
+                req.mapping,
+            )
+            return updated.to_dict()
+        except HistoryError as exc:
+            status = 404 if "not found" in str(exc).lower() else 400
+            raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+    @app.delete("/api/history/{record_id}")
+    async def delete_history_record(record_id: str) -> dict[str, Any]:
+        try:
+            await asyncio.to_thread(resolved_history_store.delete, record_id)
+            return {"deleted": record_id}
+        except HistoryError as exc:
+            status = 404 if "not found" in str(exc).lower() else 400
+            raise HTTPException(status_code=status, detail=str(exc)) from exc
 
     @app.post("/api/meeting/reset")
     async def meeting_reset() -> dict[str, Any]:

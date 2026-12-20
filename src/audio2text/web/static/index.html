@@ -50,6 +50,12 @@
             <rect x="12" y="12" width="7" height="5" rx="1" />
           </svg>
         </button>
+        <button type="button" class="icon-btn tab-btn has-tooltip" data-tab="history" data-tooltip="History" aria-label="Meeting History">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9" />
+            <polyline points="12 7 12 12 15.5 14" />
+          </svg>
+        </button>
         <button type="button" class="icon-btn tab-btn settings-nav-btn has-tooltip" data-tab="settings" data-tooltip="Settings" aria-label="Settings">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3" />
@@ -313,6 +319,56 @@
           <span class="status-pill" id="settingsStatus">Loading...</span>
         </div>
       </form>
+    </main>
+
+    <!-- Tab 4: Meeting History Archive -->
+    <main class="tab-panel" id="tab-history">
+      <div class="history-layout">
+        <section class="card history-sidebar">
+          <div class="card-header">
+            <h2>Saved Meetings</h2>
+            <div class="mini-actions">
+              <button type="button" class="ghost-btn" id="refreshHistoryBtn">↻ Refresh</button>
+            </div>
+          </div>
+          <div class="history-search-row">
+            <input type="search" id="historySearchInput" placeholder="Search title, transcript, or speaker..." />
+          </div>
+          <div class="history-list" id="historyList">
+            <p class="empty-hint">No saved meetings yet. Completed live meetings and audio transcriptions are archived here automatically.</p>
+          </div>
+        </section>
+
+        <section class="card history-detail">
+          <div class="card-header">
+            <div>
+              <h2 id="historyDetailTitle">Select a saved meeting</h2>
+              <div class="inline-note" id="historyDetailMeta"></div>
+            </div>
+            <div class="mini-actions" id="historyExportBtns">
+              <button type="button" class="ghost-btn" data-history-export="txt" disabled>TXT</button>
+              <button type="button" class="ghost-btn" data-history-export="srt" disabled>SRT</button>
+              <button type="button" class="ghost-btn" data-history-export="vtt" disabled>VTT</button>
+              <button type="button" class="ghost-btn" data-history-export="json" disabled>JSON</button>
+              <button type="button" class="ghost-btn" data-history-export="markdown" disabled>Save .md</button>
+              <button type="button" class="danger-btn" id="deleteHistoryBtn" disabled>Delete</button>
+            </div>
+          </div>
+
+          <div class="speaker-rename-bar hidden" id="historySpeakerBar">
+            <span class="speaker-rename-label">Rename Speakers:</span>
+            <div class="speaker-rename-inputs" id="historySpeakerInputs"></div>
+            <button type="button" class="primary-btn" id="applySpeakerRenameBtn">Apply Names</button>
+          </div>
+
+          <div class="split-layout">
+            <div class="caption-feed" id="historyTranscriptFeed">
+              <p class="empty-hint">Choose a meeting from the left list to view its transcript, translations, and speakers.</p>
+            </div>
+            <pre class="memo-viewer" id="historyMemoViewer">Meeting notes for the selected archive will appear here.</pre>
+          </div>
+        </section>
+      </div>
     </main>
   </div>
 

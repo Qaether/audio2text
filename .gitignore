@@ -3,6 +3,7 @@
 .env.local
 .env.*.local
 .audio2text_settings.json
+.audio2text_history/
 
 # Python / uv
 __pycache__/

@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from audio2text.audio.loader import AudioLoader
 from audio2text.desktop.launcher import EmbeddedWebServer, find_free_port
+from audio2text.history import HistoryStore
 from audio2text.models import TranscriptResult, TranscriptSegment
 from audio2text.providers.base import STTProvider
 from audio2text.realtime.base import SyntheticCaptureBackend
@@ -139,8 +140,10 @@ def _build_test_app(tmp_path: Path | None = None) -> Any:
         )
 
     store = SettingsStore(storage_path=tmp_path / "settings.json", env_dir=tmp_path) if tmp_path else None
+    hist = HistoryStore(storage_dir=tmp_path / "history") if tmp_path else None
     return create_app(
         settings_store=store,
+        history_store=hist,
         stt_factory=lambda cfg, cb: _FakeSTT(),
         translator_factory=lambda **kwargs: _FakeTranslator(),
         summarizer_factory=lambda **kwargs: ExtractiveOfflineSummarizer(),

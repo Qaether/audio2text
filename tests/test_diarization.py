@@ -19,6 +19,7 @@ from audio2text.diarization import (
     create_diarizer,
 )
 from audio2text.exceptions import ConfigError, DiarizationError, ProviderNotAvailableError
+from audio2text.history import HistoryStore
 from audio2text.models import TranscriptResult, TranscriptSegment
 from audio2text.providers.base import STTProvider
 from audio2text.settings_store import SettingsStore
@@ -198,6 +199,7 @@ def test_web_transcribe_api_with_diarization(tmp_path: Path) -> None:
     store = SettingsStore(storage_path=tmp_path / "settings.json", env_dir=tmp_path)
     app = create_app(
         settings_store=store,
+        history_store=HistoryStore(storage_dir=tmp_path / "history"),
         stt_factory=lambda cfg, cb: _MockSTT(),
         diarizer_factory=lambda **kw: AcousticDiarizer(),
     )
