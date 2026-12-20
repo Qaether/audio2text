@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from typing import Any
@@ -11,6 +12,8 @@ import numpy as np
 from audio2text.exceptions import AudioCaptureError
 from audio2text.realtime.base import AudioCaptureBackend, ChunkCallback
 from audio2text.realtime.models import AudioChannel, AudioDeviceInfo, RealtimeAudioChunk
+
+logger = logging.getLogger(__name__)
 
 
 class SoundDeviceMicCapture(AudioCaptureBackend):
@@ -234,10 +237,14 @@ class WindowsWASAPILoopbackCapture(AudioCaptureBackend):
                             channel=self._channel,
                         )
                     )
+            except Exception as exc:
+                logger.warning("WASAPI loopback capture loop stopped unexpectedly: %s", exc)
             finally:
                 try:
                     stream.stop_stream()
                     stream.close()
+                except Exception as close_exc:
+                    logger.debug("Error closing WASAPI loopback stream: %s", close_exc)
                 finally:
                     p.terminate()
                     self._running = False

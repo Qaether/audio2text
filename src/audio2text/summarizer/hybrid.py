@@ -48,6 +48,13 @@ class HybridSummarizerProvider(SummarizerProvider):
     def is_available(self) -> bool:
         return any(p.is_available() for p in self._providers)
 
+    def _notify_fallback(self, reason: str, exc: Exception | None) -> None:
+        if self._on_fallback is not None:
+            try:
+                self._on_fallback(reason, exc)
+            except Exception:
+                logger.exception("Summarizer fallback notification callback raised an error.")
+
     def summarize(
         self,
         transcript: TranscriptResult,
@@ -62,8 +69,8 @@ class HybridSummarizerProvider(SummarizerProvider):
         for idx, provider in enumerate(self._providers):
             if not provider.is_available():
                 reason = f"Summarizer provider ({provider.name}) is unavailable."
-                if idx < len(self._providers) - 1 and self._on_fallback is not None:
-                    self._on_fallback(reason, None)
+                if idx < len(self._providers) - 1:
+                    self._notify_fallback(reason, None)
                 continue
             try:
                 return provider.summarize(
@@ -77,8 +84,8 @@ class HybridSummarizerProvider(SummarizerProvider):
                     first_error = exc
                 last_error = exc
                 logger.warning("Summarizer (%s) failed, trying fallback: %s", provider.name, exc)
-                if idx < len(self._providers) - 1 and self._on_fallback is not None:
-                    self._on_fallback(str(exc), exc)
+                if idx < len(self._providers) - 1:
+                    self._notify_fallback(str(exc), exc)
 
         raise OfflineFallbackError(
             "All configured meeting notes summarizer providers failed.",

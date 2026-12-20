@@ -376,9 +376,15 @@
     renderModelBadge(settings);
   }
 
-  async function loadSettings(syncTabDefaults = false, probeOpenai = true) {
+  async function loadSettings(syncTabDefaults = false, probeOpenai = true, forceRefresh = false) {
     try {
-      const res = await fetch(`/api/settings?probe_openai=${probeOpenai ? "true" : "false"}`);
+      const params = new URLSearchParams({
+        probe_openai: probeOpenai ? "true" : "false",
+      });
+      if (forceRefresh) {
+        params.set("force_refresh", "true");
+      }
+      const res = await fetch(`/api/settings?${params.toString()}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Failed to load settings");
       populateSettingsUI(data.settings, data.presets, syncTabDefaults);
@@ -500,7 +506,12 @@
     ws = new WebSocket(`${proto}://${window.location.host}/ws/meeting`);
 
     ws.onmessage = (ev) => {
-      const msg = JSON.parse(ev.data);
+      let msg;
+      try {
+        msg = JSON.parse(ev.data);
+      } catch {
+        return;
+      }
       if (msg.type === "snapshot" && msg.data) {
         updateMeetingUI(msg.data.active);
         if (Array.isArray(msg.data.entries) && msg.data.entries.length > 0) {
@@ -534,6 +545,10 @@
       } else if (msg.type === "notice" || msg.type === "error") {
         showNotice(msg.message);
       }
+    };
+
+    ws.onerror = () => {
+      showNotice("WebSocket connection error. Reconnecting...");
     };
 
     ws.onclose = () => {
@@ -615,9 +630,12 @@
   });
 
   copyLiveMemoBtn.addEventListener("click", async () => {
-    if (lastLiveMemoMarkdown) {
+    if (!lastLiveMemoMarkdown) return;
+    try {
       await navigator.clipboard.writeText(lastLiveMemoMarkdown);
       showNotice("Meeting notes copied to clipboard.");
+    } catch {
+      showNotice("Failed to copy to clipboard. Check browser clipboard permissions.");
     }
   });
 
@@ -662,7 +680,10 @@
       } else if (data.transcript && Array.isArray(data.transcript.segments) && data.transcript.segments.length > 0) {
         data.transcript.segments.forEach((seg) => appendCaption(fileResultFeed, { segment: seg }));
       } else {
-        fileResultFeed.innerHTML = `<div class="caption-item">${data.transcript?.text || "(No speech detected)"}</div>`;
+        const fallbackItem = document.createElement("div");
+        fallbackItem.className = "caption-item";
+        fallbackItem.textContent = data.transcript?.text || "(No speech detected)";
+        fileResultFeed.appendChild(fallbackItem);
       }
 
       lastFileExports = data.exports || null;
@@ -757,7 +778,7 @@
 
   refreshModelsBtn.addEventListener("click", async () => {
     settingsStatus.textContent = "Refreshing OpenAI / Ollama models...";
-    await loadSettings(false, true);
+    await loadSettings(false, true, true);
   });
 
   loadHealth();

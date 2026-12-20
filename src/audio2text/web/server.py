@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import logging
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -27,7 +31,9 @@ from audio2text.formatters.export import format_transcript
 from audio2text.models import TranscriptResult
 from audio2text.pipeline import Transcriber
 from audio2text.providers.base import STTProvider
-from audio2text.providers.hybrid import create_stt_provider
+from audio2text.providers.hybrid import HybridSTTProvider, create_stt_provider
+from audio2text.providers.local_whisper import LocalWhisperProvider
+from audio2text.providers.openai_api import OpenAIProvider
 from audio2text.realtime.base import AudioCaptureBackend
 from audio2text.realtime.factory import CaptureSource, create_capture_backend, list_capture_devices
 from audio2text.settings_store import SettingsStore, get_model_presets
@@ -38,6 +44,23 @@ from audio2text.translator.hybrid import create_translator
 from audio2text.web.session import MeetingSessionManager
 
 _STATIC_DIR = Path(__file__).parent / "static"
+logger = logging.getLogger(__name__)
+_ALLOWED_LOCAL_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1", "testserver"})
+DEFAULT_MAX_UPLOAD_BYTES = 500 * 1024 * 1024  # 500 MB
+_UPLOAD_READ_CHUNK_BYTES = 1024 * 1024  # 1 MB
+_MODEL_PRESETS_CACHE_TTL_SECONDS = 300.0
+
+
+def _is_allowed_local_origin(origin: str | None) -> bool:
+    """Allow requests with no Origin header (non-browser/local) or loopback origins only."""
+    if not origin:
+        return True
+    try:
+        parsed = urlparse(origin)
+        host = (parsed.hostname or "").lower()
+        return parsed.scheme in {"http", "https"} and host in _ALLOWED_LOCAL_HOSTS
+    except ValueError:
+        return False
 
 
 class TranslateRequest(BaseModel):
@@ -99,12 +122,76 @@ def create_app(
     translator_factory: Callable[..., TranslationProvider] | None = None,
     summarizer_factory: Callable[..., SummarizerProvider] | None = None,
     capture_factory: Callable[..., AudioCaptureBackend] | None = None,
+    max_upload_bytes: int = DEFAULT_MAX_UPLOAD_BYTES,
+    presets_cache_ttl_seconds: float = _MODEL_PRESETS_CACHE_TTL_SECONDS,
 ) -> FastAPI:
     """Create a FastAPI local web application with dependency injection support."""
     resolved_settings_store = settings_store or SettingsStore(env_dir=env_dir)
-    resolved_stt_factory = stt_factory or (
-        lambda cfg, cb: create_stt_provider(cfg, on_fallback=cb)
-    )
+    local_whisper_cache: dict[tuple[str, str, str, bool, int], LocalWhisperProvider] = {}
+    presets_cache: dict[tuple[str, str, bool, bool], tuple[float, dict[str, Any]]] = {}
+
+    def _get_cached_presets(
+        *,
+        ollama_base_url: str | None,
+        openai_api_key: str | None,
+        probe_ollama: bool,
+        probe_openai: bool,
+        force_refresh: bool = False,
+    ) -> dict[str, Any]:
+        key_hash = hashlib.sha256((openai_api_key or "").encode("utf-8")).hexdigest()[:16]
+        cache_key = (ollama_base_url or "", key_hash, probe_ollama, probe_openai)
+        now = time.monotonic()
+        if not force_refresh and presets_cache_ttl_seconds > 0:
+            cached = presets_cache.get(cache_key)
+            if cached is not None and (now - cached[0]) < presets_cache_ttl_seconds:
+                return cached[1]
+        presets = get_model_presets(
+            ollama_base_url if probe_ollama else None,
+            openai_api_key=openai_api_key,
+            probe_openai=probe_openai,
+        )
+        presets_cache[cache_key] = (now, presets)
+        return presets
+
+    def _default_stt_factory(
+        cfg: TranscribeConfig,
+        cb: Callable[[str, Exception | None], None] | None,
+    ) -> STTProvider:
+        cache_key = (
+            cfg.local_model,
+            cfg.local_device,
+            cfg.local_compute_type,
+            cfg.vad_filter,
+            cfg.beam_size,
+        )
+        local_provider = local_whisper_cache.get(cache_key)
+        if local_provider is None:
+            local_provider = LocalWhisperProvider(
+                model_size=cfg.local_model,
+                device=cfg.local_device,
+                compute_type=cfg.local_compute_type,
+                vad_filter=cfg.vad_filter,
+                beam_size=cfg.beam_size,
+            )
+            local_whisper_cache[cache_key] = local_provider
+
+        if cfg.mode == "local":
+            return local_provider
+
+        openai_provider = OpenAIProvider(
+            api_key=cfg.openai_api_key,
+            model=cfg.openai_model,
+            timeout=cfg.openai_timeout,
+            chunk_duration_seconds=cfg.chunk_duration_seconds,
+            max_upload_bytes=cfg.max_upload_bytes,
+        )
+        if cfg.mode == "openai":
+            return openai_provider
+        if cfg.prefer == "local":
+            return HybridSTTProvider(local_provider, openai_provider, on_fallback=cb)
+        return HybridSTTProvider(openai_provider, local_provider, on_fallback=cb)
+
+    resolved_stt_factory = stt_factory or _default_stt_factory
     resolved_translator_factory = translator_factory or create_translator
     resolved_summarizer_factory = summarizer_factory or create_summarizer
     resolved_capture_factory = capture_factory or create_capture_backend
@@ -125,8 +212,8 @@ def create_app(
         if session_manager.is_active:
             try:
                 session_manager.stop_meeting(generate_memo=False)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Failed to stop active meeting during server shutdown: %s", exc)
 
     app = FastAPI(
         title="audio2text Local Meeting Assistant",
@@ -135,6 +222,19 @@ def create_app(
     )
     app.state.session_manager = session_manager
     app.state.settings_store = resolved_settings_store
+
+    @app.middleware("http")
+    async def local_origin_guard(request: Request, call_next: Callable[..., Any]) -> Any:
+        # Block cross-site state-changing requests (CSRF) from external web pages
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            origin = request.headers.get("origin")
+            if not _is_allowed_local_origin(origin):
+                logger.warning("Blocked cross-origin %s %s from origin=%s", request.method, request.url.path, origin)
+                return JSONResponse(
+                    status_code=403,
+                    content={"detail": "Cross-origin requests are not allowed on the local server."},
+                )
+        return await call_next(request)
 
     if _STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
@@ -148,8 +248,11 @@ def create_app(
 
     @app.get("/api/health")
     async def health() -> dict[str, Any]:
-        settings = resolved_settings_store.load()
-        cfg = TranscribeConfig.from_env(env_dir=env_dir)
+        try:
+            settings = resolved_settings_store.load()
+            cfg = TranscribeConfig.from_env(env_dir=env_dir)
+        except Audio2TextError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {
             "status": "ok",
             "platform": sys.platform,
@@ -172,15 +275,18 @@ def create_app(
     async def get_settings(
         probe_ollama: bool = True,
         probe_openai: bool = True,
+        force_refresh: bool = False,
     ) -> dict[str, Any]:
         try:
             settings = resolved_settings_store.load()
             cfg = TranscribeConfig.from_env(env_dir=env_dir)
             presets = await asyncio.to_thread(
-                get_model_presets,
-                settings.ollama_base_url if probe_ollama else None,
+                _get_cached_presets,
+                ollama_base_url=settings.ollama_base_url,
                 openai_api_key=cfg.openai_api_key,
+                probe_ollama=probe_ollama,
                 probe_openai=probe_openai,
+                force_refresh=force_refresh,
             )
             return {
                 "settings": settings.to_dict(),
@@ -273,69 +379,85 @@ def create_app(
             provider = resolved_stt_factory(config, on_fallback)
             transcriber = Transcriber(config, provider=provider)
 
-            raw_bytes = await file.read()
-            if not raw_bytes:
-                raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+            with tempfile.TemporaryDirectory(prefix="audio2text_upload_") as tmp_dir:
+                temp_path = Path(tmp_dir) / f"upload{suffix}"
+                total_bytes = 0
+                try:
+                    with temp_path.open("wb") as out_fp:
+                        while True:
+                            chunk = await file.read(_UPLOAD_READ_CHUNK_BYTES)
+                            if not chunk:
+                                break
+                            total_bytes += len(chunk)
+                            if total_bytes > max_upload_bytes:
+                                limit_mb = max_upload_bytes / (1024 * 1024)
+                                raise HTTPException(
+                                    status_code=413,
+                                    detail=f"Uploaded file exceeds maximum allowed size ({limit_mb:.0f} MB).",
+                                )
+                            out_fp.write(chunk)
+                finally:
+                    await file.close()
 
-            def _run_pipeline() -> dict[str, Any]:
-                with tempfile.TemporaryDirectory(prefix="audio2text_upload_") as tmp_dir:
-                    temp_path = Path(tmp_dir) / f"upload{suffix}"
-                    temp_path.write_bytes(raw_bytes)
+                if total_bytes == 0:
+                    raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+
+                def _run_pipeline() -> dict[str, Any]:
                     transcript = transcriber.transcribe(temp_path)
                     transcript.source_path = file.filename
 
-                translations_list: list[dict[str, Any]] = []
-                translated_objs = None
-                if translate and transcript.segments:
-                    translator = resolved_translator_factory(
-                        mode=eff_mode,
-                        prefer=eff_prefer,
-                        env_dir=env_dir,
-                        openai_model=settings.openai_translate_model,
-                        ollama_base_url=settings.ollama_base_url,
-                        ollama_model=settings.ollama_model,
-                        on_fallback=on_fallback,
-                    )
-                    translated_objs = translator.translate_transcript(
-                        transcript,
-                        target_language=norm_target,
-                    )
-                    translations_list = [item.to_dict() for item in translated_objs]
+                    translations_list: list[dict[str, Any]] = []
+                    translated_objs = None
+                    if translate and transcript.segments:
+                        translator = resolved_translator_factory(
+                            mode=eff_mode,
+                            prefer=eff_prefer,
+                            env_dir=env_dir,
+                            openai_model=settings.openai_translate_model,
+                            ollama_base_url=settings.ollama_base_url,
+                            ollama_model=settings.ollama_model,
+                            on_fallback=on_fallback,
+                        )
+                        translated_objs = translator.translate_transcript(
+                            transcript,
+                            target_language=norm_target,
+                        )
+                        translations_list = [item.to_dict() for item in translated_objs]
 
-                memo_dict: dict[str, Any] | None = None
-                if summarize and (transcript.segments or transcript.text):
-                    summarizer = resolved_summarizer_factory(
-                        mode=eff_mode,
-                        prefer=eff_prefer,
-                        env_dir=env_dir,
-                        openai_model=settings.openai_summary_model,
-                        ollama_base_url=settings.ollama_base_url,
-                        ollama_model=settings.ollama_model,
-                        on_fallback=on_fallback,
-                    )
-                    memo = summarizer.summarize(
-                        transcript,
-                        target_language=norm_target,
-                        title=title or Path(file.filename or "Meeting Notes").stem,
-                        translated_segments=translated_objs,
-                    )
-                    memo_dict = memo.to_dict()
+                    memo_dict: dict[str, Any] | None = None
+                    if summarize and (transcript.segments or transcript.text):
+                        summarizer = resolved_summarizer_factory(
+                            mode=eff_mode,
+                            prefer=eff_prefer,
+                            env_dir=env_dir,
+                            openai_model=settings.openai_summary_model,
+                            ollama_base_url=settings.ollama_base_url,
+                            ollama_model=settings.ollama_model,
+                            on_fallback=on_fallback,
+                        )
+                        memo = summarizer.summarize(
+                            transcript,
+                            target_language=norm_target,
+                            title=title or Path(file.filename or "Meeting Notes").stem,
+                            translated_segments=translated_objs,
+                        )
+                        memo_dict = memo.to_dict()
 
-                return {
-                    "transcript": transcript.to_dict(),
-                    "translations": translations_list,
-                    "memo": memo_dict,
-                    "exports": {
-                        "txt": format_transcript(transcript, "txt"),
-                        "srt": format_transcript(transcript, "srt"),
-                        "vtt": format_transcript(transcript, "vtt"),
-                        "json": format_transcript(transcript, "json"),
-                        "markdown": memo_dict["markdown"] if memo_dict else None,
-                    },
-                    "notices": notices,
-                }
+                    return {
+                        "transcript": transcript.to_dict(),
+                        "translations": translations_list,
+                        "memo": memo_dict,
+                        "exports": {
+                            "txt": format_transcript(transcript, "txt"),
+                            "srt": format_transcript(transcript, "srt"),
+                            "vtt": format_transcript(transcript, "vtt"),
+                            "json": format_transcript(transcript, "json"),
+                            "markdown": memo_dict["markdown"] if memo_dict else None,
+                        },
+                        "notices": notices,
+                    }
 
-            return await asyncio.to_thread(_run_pipeline)
+                return await asyncio.to_thread(_run_pipeline)
         except HTTPException:
             raise
         except Audio2TextError as exc:
@@ -431,6 +553,11 @@ def create_app(
 
     @app.websocket("/ws/meeting")
     async def meeting_websocket(websocket: WebSocket) -> None:
+        origin = websocket.headers.get("origin")
+        if not _is_allowed_local_origin(origin):
+            logger.warning("Rejected cross-origin WebSocket connection from origin=%s", origin)
+            await websocket.close(code=1008)
+            return
         await websocket.accept()
         queue = session_manager.subscribe()
         try:
@@ -442,7 +569,7 @@ def create_app(
                 except asyncio.TimeoutError:
                     await websocket.send_json({"type": "ping"})
         except WebSocketDisconnect:
-            pass
+            logger.debug("Meeting WebSocket client disconnected")
         finally:
             session_manager.unsubscribe(queue)
 

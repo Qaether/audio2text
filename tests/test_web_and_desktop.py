@@ -303,3 +303,178 @@ def test_pythonw_headless_stdio_guard(monkeypatch: Any) -> None:
     assert sys.stderr is not None
     sys.stdout.close()
     sys.stderr.close()
+
+
+def test_web_cli_and_health_error_handling(tmp_path: Path, capsys: Any) -> None:
+    from audio2text.web import cli as web_cli
+
+    # Invalid port returns clean error code 1 instead of unhandled traceback
+    assert web_cli.main(["--port", "99999"]) == 1
+    assert "[Error]" in capsys.readouterr().err
+
+    # Corrupted settings JSON returns HTTP 400 on /api/health instead of 500
+    bad_settings = tmp_path / "bad_settings.json"
+    bad_settings.write_text("{not valid json", encoding="utf-8")
+    app = create_app(settings_store=SettingsStore(storage_path=bad_settings, env_dir=tmp_path))
+    with TestClient(app) as client:
+        resp = client.get("/api/health")
+        assert resp.status_code == 400
+
+
+def test_local_origin_guard_blocks_cross_origin_http_and_ws(tmp_path: Path) -> None:
+    import pytest
+    from starlette.websockets import WebSocketDisconnect
+
+    app = _build_test_app(tmp_path)
+    with TestClient(app) as client:
+        # Cross-origin state-changing HTTP request must be blocked with 403
+        blocked = client.post(
+            "/api/meeting/reset",
+            headers={"Origin": "https://evil.example"},
+        )
+        assert blocked.status_code == 403
+
+        # Localhost origin must be allowed
+        allowed = client.post(
+            "/api/meeting/reset",
+            headers={"Origin": "http://127.0.0.1:8765"},
+        )
+        assert allowed.status_code == 200
+
+        # Cross-origin WebSocket must be rejected with policy violation 1008
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            with client.websocket_connect(
+                "/ws/meeting",
+                headers={"Origin": "https://evil.example"},
+            ):
+                pass
+        assert exc_info.value.code == 1008
+
+
+def test_upload_size_limit_returns_413(tmp_path: Path) -> None:
+    store = SettingsStore(storage_path=tmp_path / "settings.json", env_dir=tmp_path)
+    app = create_app(
+        settings_store=store,
+        stt_factory=lambda cfg, cb: _FakeSTT(),
+        max_upload_bytes=128,
+    )
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/transcribe",
+            files={"file": ("big.wav", b"0" * 512, "audio/wav")},
+            data={"mode": "local"},
+        )
+        assert resp.status_code == 413
+
+
+def test_settings_presets_ttl_cache_and_force_refresh(
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
+    from audio2text.web import server as web_server
+
+    calls = {"count": 0}
+    real_get_presets = web_server.get_model_presets
+
+    def _counting_presets(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        calls["count"] += 1
+        return real_get_presets(*args, **kwargs)
+
+    monkeypatch.setattr(web_server, "get_model_presets", _counting_presets)
+    store = SettingsStore(storage_path=tmp_path / "settings.json", env_dir=tmp_path)
+    app = create_app(settings_store=store, presets_cache_ttl_seconds=60.0)
+
+    with TestClient(app) as client:
+        r1 = client.get("/api/settings?probe_ollama=false&probe_openai=false")
+        r2 = client.get("/api/settings?probe_ollama=false&probe_openai=false")
+        assert r1.status_code == 200 and r2.status_code == 200
+        assert calls["count"] == 1
+
+        r3 = client.get("/api/settings?probe_ollama=false&probe_openai=false&force_refresh=true")
+        assert r3.status_code == 200
+        assert calls["count"] == 2
+
+
+def test_session_cleanup_on_streamer_stop_failure_and_concurrent_start(tmp_path: Path) -> None:
+    import pytest
+
+    from audio2text.exceptions import Audio2TextError, AudioCaptureError
+    from audio2text.web.session import MeetingSessionManager
+
+    class _FailingStopStreamer:
+        def stop(self) -> TranscriptResult:
+            raise AudioCaptureError("simulated capture stop failure")
+
+    store = SettingsStore(storage_path=tmp_path / "settings.json", env_dir=tmp_path)
+    mgr = MeetingSessionManager(
+        env_dir=tmp_path,
+        settings_store=store,
+        stt_factory=lambda cfg, cb: _FakeSTT(),
+        translator_factory=lambda **kwargs: _FakeTranslator(),
+        summarizer_factory=lambda **kwargs: ExtractiveOfflineSummarizer(),
+    )
+
+    # Simulate an active session whose streamer.stop() raises
+    mgr._streamer = _FailingStopStreamer()  # type: ignore[assignment]
+    with pytest.raises(AudioCaptureError):
+        mgr.stop_meeting(generate_memo=False)
+    assert mgr.is_active is False
+    assert mgr._streamer is None
+    assert mgr._translation_executor is None
+
+    # Simulate concurrent start_meeting() while _starting is True
+    mgr._starting = True
+    try:
+        with pytest.raises(Audio2TextError, match="already active"):
+            mgr.start_meeting(source="mic", mode="local")
+    finally:
+        mgr._starting = False
+
+
+def test_local_whisper_provider_reused_across_requests(tmp_path: Path) -> None:
+    from audio2text.config import TranscribeConfig
+
+    store = SettingsStore(storage_path=tmp_path / "settings.json", env_dir=tmp_path)
+    app = create_app(settings_store=store)
+    factory = app.state.session_manager._stt_factory
+    cfg = TranscribeConfig(mode="local", local_model="tiny")
+    p1 = factory(cfg, None)
+    p2 = factory(cfg, None)
+    assert p1 is p2
+
+
+def test_web_cli_handles_uvicorn_system_exit(monkeypatch: Any, capsys: Any) -> None:
+    import uvicorn
+
+    from audio2text.web import cli as web_cli
+
+    def _fake_run(*args: Any, **kwargs: Any) -> None:
+        raise SystemExit(1)
+
+    monkeypatch.setattr(uvicorn, "run", _fake_run)
+    code = web_cli.main(["--port", "8765"])
+    assert code == 1
+    assert "[Error]" in capsys.readouterr().err
+
+
+def test_hybrid_summarizer_swallows_callback_errors() -> None:
+    from audio2text.summarizer.hybrid import HybridSummarizerProvider
+    from audio2text.summarizer.openai_summarizer import OpenAISummarizer
+
+    def _broken_cb(reason: str, exc: Exception | None) -> None:
+        raise RuntimeError("callback boom")
+
+    hybrid = HybridSummarizerProvider(
+        [OpenAISummarizer(api_key=None), ExtractiveOfflineSummarizer()],
+        on_fallback=_broken_cb,
+    )
+    transcript = TranscriptResult(
+        text="We decided to ship on Monday.",
+        segments=[TranscriptSegment(start=0.0, end=2.0, text="We decided to ship on Monday.", language="en")],
+        language="en",
+        duration=2.0,
+        provider="mock",
+        model="mock",
+    )
+    memo = hybrid.summarize(transcript, target_language="ko")
+    assert "Meeting Notes" in memo.title

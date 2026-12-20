@@ -7,6 +7,7 @@ window with optional always-on-top mini caption overlay mode.
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import socket
 import sys
@@ -20,6 +21,8 @@ import uvicorn
 
 from audio2text.exceptions import WebServerError
 from audio2text.web.server import create_app
+
+logger = logging.getLogger(__name__)
 
 
 def _ensure_stdio_streams() -> None:
@@ -80,8 +83,8 @@ class EmbeddedWebServer:
                 resp = httpx.get(health_url, timeout=0.5)
                 if resp.status_code == 200:
                     return self.url
-            except Exception:
-                pass
+            except httpx.HTTPError as exc:
+                logger.debug("Waiting for embedded web server (%s): %s", health_url, exc)
             time.sleep(0.1)
 
         self.stop()
@@ -140,7 +143,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.browser_fallback:
                 webbrowser.open(target_url)
                 print(f"pywebview not installed; opened in browser: {target_url}", file=sys.stderr)
-                input("Press Enter to exit...")
+                if sys.stdin is not None and hasattr(sys.stdin, "isatty") and sys.stdin.isatty():
+                    input("Press Enter to exit...")
+                else:
+                    # Headless (pythonw) mode has no interactive stdin; keep server alive until terminated
+                    threading.Event().wait()
                 return 0
             raise WebServerError(
                 "'pywebview' is required for desktop mode. Install with "

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from abc import ABC, abstractmethod
@@ -14,6 +15,7 @@ from audio2text.audio.loader import AudioLoader
 from audio2text.exceptions import AudioCaptureError, AudioLoadError
 from audio2text.realtime.models import AudioChannel, AudioDeviceInfo, RealtimeAudioChunk
 
+logger = logging.getLogger(__name__)
 ChunkCallback = Callable[[RealtimeAudioChunk], None]
 
 
@@ -70,8 +72,8 @@ class DualChannelCapture(AudioCaptureBackend):
             for backend in started:
                 try:
                     backend.stop()
-                except Exception:
-                    pass
+                except Exception as stop_exc:
+                    logger.warning("Failed to stop capture backend during rollback: %s", stop_exc)
             raise AudioCaptureError(f"Failed to start dual-channel capture: {exc}") from exc
 
     def stop(self) -> None:

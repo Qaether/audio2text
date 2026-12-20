@@ -64,6 +64,7 @@ class MeetingSessionManager:
         self._capture_factory = capture_factory or create_capture_backend
 
         self._lock = threading.Lock()
+        self._starting: bool = False
         self._streamer: RealtimeTranscriber | None = None
         self._translator: TranslationProvider | None = None
         self._summarizer: SummarizerProvider | None = None
@@ -111,13 +112,13 @@ class MeetingSessionManager:
                     try:
                         queue.get_nowait()
                         queue.put_nowait(payload)
-                    except Exception:
-                        pass
+                    except (asyncio.QueueEmpty, asyncio.QueueFull) as exc:
+                        logger.debug("Dropped stale WebSocket event on full queue: %s", exc)
 
         try:
             loop.call_soon_threadsafe(_dispatch)
-        except RuntimeError:
-            pass
+        except RuntimeError as exc:
+            logger.debug("Event loop closed before broadcasting event: %s", exc)
 
     def _run_translation_task(
         self,
@@ -140,7 +141,7 @@ class MeetingSessionManager:
                         entry["translation_provider"] = translation_provider
                         entry["translating"] = False
                         break
-        except (ProviderError, TranslationError, OfflineFallbackError) as exc:
+        except Exception as exc:
             logger.warning("Real-time translation failed (showing original only): %s", exc)
             with self._lock:
                 for entry in self._entries:
@@ -208,8 +209,8 @@ class MeetingSessionManager:
                         target_language,
                     )
                     return
-                except RuntimeError:
-                    pass
+                except RuntimeError as exc:
+                    logger.debug("Translation executor unavailable, running inline: %s", exc)
             self._run_translation_task(entry_id, segment, translator, target_language)
 
     def _handle_error(self, exc: Exception) -> None:
@@ -231,91 +232,96 @@ class MeetingSessionManager:
     ) -> dict[str, Any]:
         """Start a live meeting session using persisted AppSettings and request overrides."""
         with self._lock:
-            if self._streamer is not None and self._streamer.is_running:
+            if self._starting or (self._streamer is not None and self._streamer.is_running):
                 raise AudioCaptureError("A meeting session is already active. Stop it first.")
+            self._starting = True
 
-        settings: AppSettings = self._settings_store.load()
-        eff_mode = mode or settings.mode
-        eff_prefer = prefer or settings.prefer
-        norm_lang = validate_language_code(language or settings.source_language, allow_auto=True)
-        norm_target = validate_language_code(
-            target_language or settings.target_language,
-            allow_auto=False,
-        )
+        try:
+            settings: AppSettings = self._settings_store.load()
+            eff_mode = mode or settings.mode
+            eff_prefer = prefer or settings.prefer
+            norm_lang = validate_language_code(language or settings.source_language, allow_auto=True)
+            norm_target = validate_language_code(
+                target_language or settings.target_language,
+                allow_auto=False,
+            )
 
-        config = settings.to_transcribe_config(
-            env_dir=self._env_dir,
-            mode=eff_mode,
-            prefer=eff_prefer,
-            language=norm_lang,
-            target_language=norm_target,
-            local_model=local_model or settings.local_stt_model,
-        )
+            config = settings.to_transcribe_config(
+                env_dir=self._env_dir,
+                mode=eff_mode,
+                prefer=eff_prefer,
+                language=norm_lang,
+                target_language=norm_target,
+                local_model=local_model or settings.local_stt_model,
+            )
 
-        on_fallback = lambda reason, _: self._broadcast({"type": "notice", "message": f"Fallback: {reason}"})
-        stt_provider = self._stt_factory(config, on_fallback)
-        translator = (
-            self._translator_factory(
+            on_fallback = lambda reason, _: self._broadcast({"type": "notice", "message": f"Fallback: {reason}"})
+            stt_provider = self._stt_factory(config, on_fallback)
+            translator = (
+                self._translator_factory(
+                    mode=eff_mode,
+                    prefer=eff_prefer,
+                    env_dir=self._env_dir,
+                    openai_model=settings.openai_translate_model,
+                    ollama_base_url=settings.ollama_base_url,
+                    ollama_model=settings.ollama_model,
+                    on_fallback=on_fallback,
+                )
+                if enable_translation
+                else None
+            )
+            summarizer = self._summarizer_factory(
                 mode=eff_mode,
                 prefer=eff_prefer,
                 env_dir=self._env_dir,
-                openai_model=settings.openai_translate_model,
+                openai_model=settings.openai_summary_model,
                 ollama_base_url=settings.ollama_base_url,
                 ollama_model=settings.ollama_model,
                 on_fallback=on_fallback,
             )
-            if enable_translation
-            else None
-        )
-        summarizer = self._summarizer_factory(
-            mode=eff_mode,
-            prefer=eff_prefer,
-            env_dir=self._env_dir,
-            openai_model=settings.openai_summary_model,
-            ollama_base_url=settings.ollama_base_url,
-            ollama_model=settings.ollama_model,
-            on_fallback=on_fallback,
-        )
-        capture_backend = self._capture_factory(
-            source,
-            mic_device=mic_device,
-            loopback_device=loopback_device,
-        )
+            capture_backend = self._capture_factory(
+                source,
+                mic_device=mic_device,
+                loopback_device=loopback_device,
+            )
 
-        streamer = RealtimeTranscriber(
-            capture_backend,
-            stt_provider,
-            language=norm_lang,
-            vad_silence_seconds=settings.vad_silence_seconds,
-            vad_max_utterance_seconds=settings.vad_max_utterance_seconds,
-            on_segment=self._handle_segment,
-            on_error=self._handle_error,
-        )
-        executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="audio2text-tr")
-        with self._lock:
-            self._streamer = streamer
-            self._translator = translator
-            self._summarizer = summarizer
-            self._translation_executor = executor
-            self._enable_translation = enable_translation
-            self._target_language = norm_target
-            self._title = title.strip() or "Live Meeting"
-            self._mode = eff_mode
-            self._source = source
-            self._next_entry_id = 1
-            self._entries = []
-            self._translated_by_id = {}
-            self._last_transcript = None
-            self._last_memo = None
-
-        try:
-            streamer.start()
-        except Exception:
-            executor.shutdown(wait=False)
+            streamer = RealtimeTranscriber(
+                capture_backend,
+                stt_provider,
+                language=norm_lang,
+                vad_silence_seconds=settings.vad_silence_seconds,
+                vad_max_utterance_seconds=settings.vad_max_utterance_seconds,
+                on_segment=self._handle_segment,
+                on_error=self._handle_error,
+            )
+            executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="audio2text-tr")
             with self._lock:
-                self._streamer = None
-                self._translation_executor = None
-            raise
+                self._streamer = streamer
+                self._translator = translator
+                self._summarizer = summarizer
+                self._translation_executor = executor
+                self._enable_translation = enable_translation
+                self._target_language = norm_target
+                self._title = title.strip() or "Live Meeting"
+                self._mode = eff_mode
+                self._source = source
+                self._next_entry_id = 1
+                self._entries = []
+                self._translated_by_id = {}
+                self._last_transcript = None
+                self._last_memo = None
+
+            try:
+                streamer.start()
+            except Exception:
+                executor.shutdown(wait=False)
+                with self._lock:
+                    self._streamer = None
+                    self._translation_executor = None
+                raise
+        finally:
+            with self._lock:
+                self._starting = False
 
         status_payload = {
             "active": True,
@@ -346,17 +352,20 @@ class MeetingSessionManager:
         if streamer is None:
             raise AudioCaptureError("No active meeting session to stop.")
 
-        transcript = streamer.stop()
-        if executor is not None:
-            executor.shutdown(wait=True)
+        try:
+            transcript = streamer.stop()
+        finally:
+            if executor is not None:
+                executor.shutdown(wait=True)
+            with self._lock:
+                self._streamer = None
+                self._translation_executor = None
 
         with self._lock:
             translated_segments = [
                 self._translated_by_id[key]
                 for key in sorted(self._translated_by_id.keys())
             ]
-            self._streamer = None
-            self._translation_executor = None
             self._last_transcript = transcript
 
         memo_dict: dict[str, Any] | None = None

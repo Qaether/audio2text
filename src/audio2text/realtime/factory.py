@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import sys
 from typing import Literal
 
@@ -14,6 +15,7 @@ from audio2text.realtime.windows_capture import (
     WindowsWASAPILoopbackCapture,
 )
 
+logger = logging.getLogger(__name__)
 CaptureSource = Literal["mic", "loopback", "both"]
 
 
@@ -62,15 +64,15 @@ def list_capture_devices(platform_name: str | None = None) -> list[AudioDeviceIn
 
     try:
         devices.extend(SoundDeviceMicCapture().list_devices())
-    except AudioCaptureError:
-        pass
+    except AudioCaptureError as exc:
+        logger.debug("Microphone device discovery skipped: %s", exc)
 
     try:
         if plat.startswith("win"):
             devices.extend(WindowsWASAPILoopbackCapture().list_devices())
         elif plat == "darwin":
             devices.extend(MacOSLoopbackCapture().list_devices())
-    except AudioCaptureError:
-        pass
+    except AudioCaptureError as exc:
+        logger.debug("Loopback device discovery skipped: %s", exc)
 
     return devices
