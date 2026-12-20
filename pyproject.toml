@@ -1,0 +1,52 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "audio2text"
+version = "0.1.0"
+description = "모듈형 하이브리드(로컬+OpenAI) 음성 인식·실시간 번역·미팅 메모 시스템"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "av>=13.0.0",
+    "faster-whisper>=1.1.0",
+    "httpx>=0.27.0",
+    "numpy>=1.26.0",
+    "openai>=1.55.0",
+    "python-dotenv>=1.0.1",
+]
+
+[project.optional-dependencies]
+realtime = [
+    "sounddevice>=0.5.0",
+    "pyaudiowpatch>=0.2.12.6; sys_platform == 'win32'",
+]
+web = [
+    "fastapi>=0.115.0",
+    "python-multipart>=0.0.12",
+    "uvicorn[standard]>=0.32.0",
+]
+desktop = [
+    "pywebview>=5.3.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+]
+
+[project.scripts]
+audio2text = "audio2text.cli:main"
+audio2text-web = "audio2text.web.cli:main"
+audio2text-app = "audio2text.desktop.launcher:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/audio2text"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-v"
+asyncio_default_fixture_loop_scope = "function"

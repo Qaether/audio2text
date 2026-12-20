@@ -1,0 +1,287 @@
+"""Phase 3 로컬 웹 UI (REST + WebSocket) 및 임베디드 데스크톱 서버 통합 테스트."""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+import numpy as np
+from fastapi.testclient import TestClient
+
+from audio2text.audio.loader import AudioLoader
+from audio2text.desktop.launcher import EmbeddedWebServer, find_free_port
+from audio2text.models import TranscriptResult, TranscriptSegment
+from audio2text.providers.base import STTProvider
+from audio2text.realtime.base import SyntheticCaptureBackend
+from audio2text.realtime.models import RealtimeAudioChunk
+from audio2text.settings_store import SettingsStore
+from audio2text.summarizer.local_summarizer import ExtractiveOfflineSummarizer
+from audio2text.translator.base import TranslationProvider
+from audio2text.translator.models import TranslationResult
+from audio2text.web.server import create_app
+
+
+class _FakeSTT(STTProvider):
+    @property
+    def name(self) -> str:
+        return "mock:stt"
+
+    @property
+    def model_name(self) -> str:
+        return "mock-tiny"
+
+    def is_available(self) -> bool:
+        return True
+
+    def transcribe_file(
+        self,
+        audio_path: str | Path,
+        *,
+        language: str = "auto",
+        prompt: str | None = None,
+    ) -> TranscriptResult:
+        return TranscriptResult(
+            text="We decided to launch next Friday. I will prepare the report.",
+            segments=[
+                TranscriptSegment(
+                    start=0.0,
+                    end=2.0,
+                    text="We decided to launch next Friday.",
+                    language="en",
+                ),
+                TranscriptSegment(
+                    start=2.2,
+                    end=4.0,
+                    text="I will prepare the report.",
+                    language="en",
+                ),
+            ],
+            language="en",
+            duration=4.0,
+            provider=self.name,
+            model=self.model_name,
+            source_path=str(audio_path),
+        )
+
+    def transcribe_pcm(
+        self,
+        samples: np.ndarray,
+        sample_rate: int = 16000,
+        *,
+        language: str = "auto",
+        prompt: str | None = None,
+    ) -> TranscriptResult:
+        return TranscriptResult(
+            text="We agreed on the timeline.",
+            segments=[
+                TranscriptSegment(
+                    start=0.0,
+                    end=1.0,
+                    text="We agreed on the timeline.",
+                    language="en",
+                )
+            ],
+            language="en",
+            duration=1.0,
+            provider=self.name,
+            model=self.model_name,
+        )
+
+
+class _FakeTranslator(TranslationProvider):
+    @property
+    def name(self) -> str:
+        return "mock:translator"
+
+    @property
+    def model_name(self) -> str:
+        return "mock-tr"
+
+    def is_available(self) -> bool:
+        return True
+
+    def translate_text(
+        self,
+        text: str,
+        *,
+        target_language: str = "ko",
+        source_language: str = "auto",
+    ) -> TranslationResult:
+        return TranslationResult(
+            source_text=text,
+            translated_text=f"[KO] {text}",
+            source_language=source_language,
+            target_language=target_language,
+            provider=self.name,
+            model=self.model_name,
+        )
+
+
+def _build_test_app(tmp_path: Path | None = None) -> Any:
+    sr = 16000
+    speech = (0.35 * np.sin(2 * np.pi * 440.0 * np.linspace(0, 0.25, int(sr * 0.25)))).astype(np.float32)
+    silence = np.zeros(int(sr * 0.25), dtype=np.float32)
+
+    def _capture_factory(source: str, **kwargs: Any) -> SyntheticCaptureBackend:
+        return SyntheticCaptureBackend(
+            chunks=[
+                RealtimeAudioChunk(samples=speech, sample_rate=sr, timestamp=0.0, channel="remote"),
+                RealtimeAudioChunk(samples=speech, sample_rate=sr, timestamp=0.25, channel="remote"),
+                RealtimeAudioChunk(samples=silence, sample_rate=sr, timestamp=0.5, channel="remote"),
+                RealtimeAudioChunk(samples=silence, sample_rate=sr, timestamp=0.75, channel="remote"),
+                RealtimeAudioChunk(samples=silence, sample_rate=sr, timestamp=1.0, channel="remote"),
+                RealtimeAudioChunk(samples=silence, sample_rate=sr, timestamp=1.25, channel="remote"),
+            ],
+            channel="remote",
+            interval_seconds=0.02,
+        )
+
+    store = SettingsStore(storage_path=tmp_path / "settings.json", env_dir=tmp_path) if tmp_path else None
+    return create_app(
+        settings_store=store,
+        stt_factory=lambda cfg, cb: _FakeSTT(),
+        translator_factory=lambda **kwargs: _FakeTranslator(),
+        summarizer_factory=lambda **kwargs: ExtractiveOfflineSummarizer(),
+        capture_factory=_capture_factory,
+    )
+
+
+def test_web_ui_static_health_and_file_pipeline(tmp_path: Path) -> None:
+    app = _build_test_app(tmp_path)
+    wav_path = tmp_path / "meeting.wav"
+    AudioLoader.write_wav(np.zeros(8000, dtype=np.float32), wav_path, sample_rate=16000)
+
+    with TestClient(app) as client:
+        index_resp = client.get("/")
+        assert index_resp.status_code == 200
+        assert "audio2text" in index_resp.text
+
+        assert client.get("/static/styles.css").status_code == 200
+        assert client.get("/static/app.js").status_code == 200
+
+        health = client.get("/api/health").json()
+        assert health["status"] == "ok"
+        assert health["source_language_presets"] == ["en", "ja", "zh"]
+        assert health["target_language_default"] == "ko"
+
+        # 파일 업로드 -> STT + 번역 + 미팅 메모 통합 API 검증
+        with wav_path.open("rb") as f:
+            upload_resp = client.post(
+                "/api/transcribe",
+                files={"file": ("meeting.wav", f, "audio/wav")},
+                data={
+                    "mode": "local",
+                    "language": "en",
+                    "target_language": "ko",
+                    "translate": "true",
+                    "summarize": "true",
+                },
+            )
+        assert upload_resp.status_code == 200
+        body = upload_resp.json()
+        assert body["transcript"]["language"] == "en"
+        assert len(body["translations"]) == 2
+        assert body["translations"][0]["translated_text"].startswith("[KO]")
+        assert body["memo"] is not None
+        assert "## 결정 사항" in body["exports"]["markdown"]
+        assert "WEBVTT" in body["exports"]["vtt"]
+
+        # 독립 번역 API
+        tr_resp = client.post(
+            "/api/translate",
+            json={"text": "Hello", "source_language": "en", "target_language": "ko"},
+        )
+        assert tr_resp.status_code == 200
+        assert tr_resp.json()["translated_text"] == "[KO] Hello"
+
+
+        # Settings API (GET / PUT / POST reset) 검증
+        get_set = client.get("/api/settings?probe_ollama=false&probe_openai=false")
+        assert get_set.status_code == 200
+        assert get_set.json()["settings"]["openai_translate_model"] == "gpt-6-luna"
+
+        put_set = client.put(
+            "/api/settings",
+            json={
+                "openai_translate_model": "gpt-5.4-mini",
+                "openai_summary_model": "gpt-5.4",
+                "vad_silence_seconds": 0.35,
+            },
+        )
+        assert put_set.status_code == 200
+        assert put_set.json()["settings"]["openai_translate_model"] == "gpt-5.4-mini"
+        assert put_set.json()["settings"]["vad_silence_seconds"] == 0.35
+
+        reset_set = client.post("/api/settings/reset")
+        assert reset_set.status_code == 200
+        assert reset_set.json()["settings"]["openai_translate_model"] == "gpt-6-luna"
+
+
+def test_web_live_meeting_websocket_and_memo(tmp_path: Path) -> None:
+    app = _build_test_app(tmp_path)
+
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws/meeting") as ws:
+            snapshot = ws.receive_json()
+            assert snapshot["type"] == "snapshot"
+            assert snapshot["data"]["active"] is False
+
+            start_resp = client.post(
+                "/api/meeting/start",
+                json={
+                    "source": "loopback",
+                    "language": "en",
+                    "target_language": "ko",
+                    "mode": "local",
+                    "enable_translation": True,
+                    "title": "글로벌 제품 회의",
+                },
+            )
+            assert start_resp.status_code == 200
+            assert start_resp.json()["active"] is True
+
+            # 합성 캡처 스트림이 완료될 때까지 짧게 대기
+            time.sleep(0.35)
+
+            stop_resp = client.post("/api/meeting/stop", json={"generate_memo": True})
+            assert stop_resp.status_code == 200
+            stopped_body = stop_resp.json()
+            assert stopped_body["active"] is False
+            assert len(stopped_body["transcript"]["segments"]) >= 1
+            assert stopped_body["memo"] is not None
+            assert stopped_body["memo"]["title"] == "글로벌 제품 회의"
+
+            # WebSocket에 세그먼트 및 종료 이벤트가 전달되었는지 확인
+            received_types: set[str] = set()
+            for _ in range(10):
+                msg = ws.receive_json()
+                received_types.add(msg["type"])
+                if msg["type"] == "stopped":
+                    break
+            assert "status" in received_types
+            assert "segment" in received_types
+            assert "translation" in received_types
+            assert "stopped" in received_types
+
+            # 회의 종료 후 화면/세션 초기화 API 검증
+            reset_resp = client.post("/api/meeting/reset")
+            assert reset_resp.status_code == 200
+            reset_body = reset_resp.json()
+            assert reset_body["entries"] == []
+            assert reset_body["memo"] is None
+            assert reset_body["transcript"] is None
+
+
+def test_desktop_embedded_web_server_lifecycle() -> None:
+    port = find_free_port()
+    assert port > 0
+    server = EmbeddedWebServer(host="127.0.0.1", port=port)
+    url = server.start(ready_timeout=10.0)
+    try:
+        resp = httpx.get(f"{url}/api/health", timeout=2.0)
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "ok"
+    finally:
+        server.stop()

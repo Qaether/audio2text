@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>audio2text — 실시간 회의 번역 · 미팅 메모</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%234f8cff'/><path d='M8 16h3l2-6 4 12 3-8 2 2h2' stroke='white' stroke-width='2.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell" id="appShell">
+    <header class="topbar" id="topbar">
+      <!-- 좌측: 브랜드 로고 + 연결 상태 점(호버 시 상세 표시) -->
+      <div class="header-left">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12h3l2.5-6 4 12 3-8 2 2H21" />
+          </svg>
+        </div>
+        <h1 class="brand-title">audio2text</h1>
+        <span class="status-dot-wrap has-tooltip" id="envStatusTooltip" data-tooltip="서버 상태 확인 중..." tabindex="0" aria-label="서버 연결 상태">
+          <span class="dot" id="healthDot"></span>
+        </span>
+      </div>
+
+      <!-- 중앙: 주요 기능 세그먼트 내비게이션 -->
+      <nav class="header-center nav-segmented" aria-label="주요 기능">
+        <button class="tab-btn active" data-tab="live">실시간 회의</button>
+        <button class="tab-btn" data-tab="file">오디오 파일 변환</button>
+      </nav>
+
+      <!-- 우측: 아이콘 전용 유틸리티 바 (호버 시 이름/상태 툴팁 표시) -->
+      <div class="header-right">
+        <button type="button" class="icon-btn has-tooltip" id="modelSummaryBadge" data-tooltip="현재 모델 로딩 중..." aria-label="현재 AI 모델">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="4" width="16" height="16" rx="2" />
+            <rect x="9" y="9" width="6" height="6" />
+            <path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3" />
+          </svg>
+        </button>
+        <button type="button" class="icon-btn has-tooltip" id="resetScreenBtn" data-tooltip="화면 초기화" aria-label="화면 초기화">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+            <path d="M3 3v5h5" />
+          </svg>
+        </button>
+        <button type="button" class="icon-btn has-tooltip" id="overlayToggleBtn" data-tooltip="자막 미니모드" aria-label="자막 미니모드">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <rect x="12" y="12" width="7" height="5" rx="1" />
+          </svg>
+        </button>
+        <button type="button" class="icon-btn tab-btn settings-nav-btn has-tooltip" data-tab="settings" data-tooltip="설정" aria-label="설정">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="notice-bar hidden" id="noticeBar"></div>
+
+    <!-- 탭 1: 실시간 회의 -->
+    <main class="tab-panel active" id="tab-live">
+      <section class="card controls-card" id="liveControls">
+        <div class="grid-form">
+          <label>
+            회의 제목
+            <input type="text" id="liveTitle" value="실시간 회의" placeholder="회의 제목 입력" />
+          </label>
+          <label>
+            오디오 입력 소스
+            <select id="liveSource">
+              <option value="mic">내 마이크 (나)</option>
+              <option value="loopback">시스템 오디오 / 회의 스피커 (상대방)</option>
+              <option value="both">마이크 + 시스템 동시 (나 / 상대방)</option>
+            </select>
+          </label>
+          <label>
+            실행 모드 (하이브리드)
+            <select id="liveMode">
+              <option value="auto">자동 하이브리드 (온라인 우선 + 오프라인 폴백)</option>
+              <option value="local">오프라인 로컬 전용 (faster-whisper)</option>
+              <option value="openai">클라우드 전용 (OpenAI)</option>
+            </select>
+          </label>
+          <label>
+            회의 입력 언어 (ISO 639-1)
+            <input type="text" id="liveSourceLang" value="auto" list="sourceLangPresets" placeholder="auto, en, ja, zh..." />
+          </label>
+          <label>
+            번역 타겟 언어 (ISO 639-1)
+            <input type="text" id="liveTargetLang" value="ko" list="targetLangPresets" placeholder="ko, en, ja..." />
+          </label>
+          <label class="checkbox-label">
+            <input type="checkbox" id="liveTranslate" checked />
+            실시간 번역 활성화
+          </label>
+        </div>
+
+        <div class="actions-row">
+          <button class="primary-btn" id="startMeetingBtn">회의 시작</button>
+          <button class="danger-btn" id="stopMeetingBtn" disabled>회의 종료 &amp; 미팅 메모 생성</button>
+          <span class="status-pill" id="meetingStatus">대기 중</span>
+        </div>
+      </section>
+
+      <div class="split-layout">
+        <section class="card stream-card">
+          <div class="card-header">
+            <h2>실시간 자막 &amp; 번역</h2>
+            <div class="mini-actions">
+              <button class="ghost-btn" id="clearLiveBtn">화면 비우기</button>
+            </div>
+          </div>
+          <div class="caption-feed" id="captionFeed">
+            <p class="empty-hint">회의를 시작하면 인식된 원문과 번역 자막이 실시간으로 표시됩니다.</p>
+          </div>
+        </section>
+
+        <section class="card memo-card" id="liveMemoCard">
+          <div class="card-header">
+            <h2>미팅 메모 (Markdown)</h2>
+            <div class="mini-actions">
+              <button class="ghost-btn" id="copyLiveMemoBtn" disabled>복사</button>
+              <button class="ghost-btn" id="downloadLiveMemoBtn" disabled>.md 저장</button>
+            </div>
+          </div>
+          <pre class="memo-viewer" id="liveMemoViewer">회의가 종료되면 요약·결정 사항·액션 아이템이 이곳에 생성됩니다.</pre>
+        </section>
+      </div>
+    </main>
+
+    <!-- 탭 2: 오디오 파일 변환 -->
+    <main class="tab-panel" id="tab-file">
+      <section class="card controls-card">
+        <form id="fileForm" class="grid-form">
+          <label class="full-span">
+            오디오 / 영상 파일 선택 (mp3, wav, m4a, flac, ogg, webm, mp4)
+            <input type="file" id="audioFileInput" accept="audio/*,video/*,.m4a,.flac,.ogg,.webm,.mp3,.wav,.mp4" required />
+          </label>
+          <label>
+            실행 모드
+            <select id="fileMode">
+              <option value="auto">자동 하이브리드</option>
+              <option value="local">오프라인 로컬 (faster-whisper)</option>
+              <option value="openai">클라우드 (OpenAI)</option>
+            </select>
+          </label>
+          <label>
+            입력 언어 (ISO 639-1)
+            <input type="text" id="fileSourceLang" value="auto" list="sourceLangPresets" />
+          </label>
+          <label>
+            타겟 언어 (번역/메모용)
+            <input type="text" id="fileTargetLang" value="ko" list="targetLangPresets" />
+          </label>
+          <label class="checkbox-label">
+            <input type="checkbox" id="fileTranslate" />
+            번역 함께 실행 (Phase 2)
+          </label>
+          <label class="checkbox-label">
+            <input type="checkbox" id="fileSummarize" />
+            미팅 메모 함께 생성 (Phase 2)
+          </label>
+          <div class="actions-row full-span">
+            <button type="submit" class="primary-btn" id="fileSubmitBtn">텍스트 추출 시작</button>
+            <span class="status-pill" id="fileStatus">대기 중</span>
+          </div>
+        </form>
+      </section>
+
+      <div class="split-layout">
+        <section class="card stream-card">
+          <div class="card-header">
+            <h2>추출 결과</h2>
+            <div class="mini-actions" id="fileExportBtns">
+              <button class="ghost-btn" data-export="txt" disabled>TXT</button>
+              <button class="ghost-btn" data-export="srt" disabled>SRT</button>
+              <button class="ghost-btn" data-export="vtt" disabled>VTT</button>
+              <button class="ghost-btn" data-export="json" disabled>JSON</button>
+            </div>
+          </div>
+          <div class="caption-feed" id="fileResultFeed">
+            <p class="empty-hint">오디오 파일을 선택하고 실행하면 원문 세그먼트와 타임스탬프가 표시됩니다.</p>
+          </div>
+        </section>
+
+        <section class="card memo-card">
+          <div class="card-header">
+            <h2>파일 미팅 메모</h2>
+            <div class="mini-actions">
+              <button class="ghost-btn" id="downloadFileMemoBtn" disabled>.md 저장</button>
+            </div>
+          </div>
+          <pre class="memo-viewer" id="fileMemoViewer">'미팅 메모 함께 생성'을 선택하면 요약 결과가 표시됩니다.</pre>
+        </section>
+      </div>
+    </main>
+
+    <!-- 탭 3: 설정 (모델 및 실시간 응답성 선택) -->
+    <main class="tab-panel" id="tab-settings">
+      <form id="settingsForm" class="card">
+        <div class="card-header">
+          <h2>AI 모델 및 실행 설정 (Settings)</h2>
+          <div class="mini-actions">
+            <button type="button" class="ghost-btn" id="refreshModelsBtn">↻ OpenAI / Ollama 모델 조회</button>
+            <button type="button" class="ghost-btn" id="resetSettingsBtn">기본값 복원</button>
+          </div>
+        </div>
+
+        <p class="settings-hint">
+          OpenAI 계정에서 사용 가능한 실제 모델과 추천 프리셋을 드롭다운에서 바로 선택하거나, <strong>직접 입력...</strong>으로 원하는 모델 ID를 지정할 수 있습니다.
+          저장 시 서버 재시작 없이 즉시 반영됩니다. (API 키는 보안을 위해 <code>.env.local</code> 및 환경변수에서만 읽습니다.)
+        </p>
+
+        <h3 class="section-title">OpenAI 클라우드 모델 <span class="inline-note" id="openaiModelsNote"></span></h3>
+        <div class="grid-form">
+          <label>
+            음성 인식 (STT) 모델
+            <select id="setOpenaiStt"></select>
+            <input type="text" id="setOpenaiSttCustom" class="custom-model-input hidden" placeholder="직접 입력 (예: gpt-transcribe)" />
+          </label>
+          <label>
+            번역 LLM 모델
+            <select id="setOpenaiTranslate"></select>
+            <input type="text" id="setOpenaiTranslateCustom" class="custom-model-input hidden" placeholder="직접 입력 (예: gpt-5.4-nano)" />
+          </label>
+          <label>
+            미팅 메모 LLM 모델
+            <select id="setOpenaiSummary"></select>
+            <input type="text" id="setOpenaiSummaryCustom" class="custom-model-input hidden" placeholder="직접 입력 (예: gpt-5.4-mini)" />
+          </label>
+        </div>
+
+        <h3 class="section-title">로컬 오프라인 모델 (faster-whisper / Ollama)</h3>
+        <div class="grid-form">
+          <label>
+            로컬 STT (faster-whisper) 모델
+            <select id="setLocalStt"></select>
+            <input type="text" id="setLocalSttCustom" class="custom-model-input hidden" placeholder="직접 입력 (예: large-v3-turbo)" />
+          </label>
+          <label>
+            로컬 Ollama 서버 URL
+            <input type="text" id="setOllamaUrl" placeholder="http://127.0.0.1:11434" required />
+          </label>
+          <label>
+            로컬 Ollama LLM 모델 <span class="inline-note" id="ollamaStatusNote"></span>
+            <select id="setOllamaModel"></select>
+            <input type="text" id="setOllamaModelCustom" class="custom-model-input hidden" placeholder="직접 입력 (예: qwen2.5:7b)" />
+          </label>
+        </div>
+
+        <h3 class="section-title">기본 동작 및 실시간 응답 속도 (VAD)</h3>
+        <div class="grid-form">
+          <label>
+            기본 실행 모드
+            <select id="setMode">
+              <option value="auto">자동 하이브리드</option>
+              <option value="local">오프라인 로컬 전용</option>
+              <option value="openai">클라우드 전용</option>
+            </select>
+          </label>
+          <label>
+            하이브리드 우선 엔진
+            <select id="setPrefer">
+              <option value="openai">OpenAI 우선 (오프라인 시 로컬 폴백)</option>
+              <option value="local">로컬 우선 (실패 시 OpenAI 폴백)</option>
+            </select>
+          </label>
+          <label>
+            기본 입력 언어 (ISO 639-1)
+            <input type="text" id="setSourceLang" list="sourceLangPresets" placeholder="auto" required />
+          </label>
+          <label>
+            기본 타겟 언어 (ISO 639-1)
+            <input type="text" id="setTargetLang" list="targetLangPresets" placeholder="ko" required />
+          </label>
+          <label>
+            무음 종료 감지 (초, 낮을수록 빠름: 0.2~5.0)
+            <input type="number" id="setVadSilence" min="0.2" max="5.0" step="0.05" value="0.45" required />
+          </label>
+          <label>
+            연속 발화 최대 분할 (초, 낮을수록 빠름: 2~30)
+            <input type="number" id="setVadMaxUtterance" min="2.0" max="30.0" step="0.5" value="6.0" required />
+          </label>
+        </div>
+
+        <div class="actions-row">
+          <button type="submit" class="primary-btn" id="saveSettingsBtn">설정 저장</button>
+          <span class="status-pill" id="settingsStatus">불러오는 중...</span>
+        </div>
+      </form>
+    </main>
+
+    <datalist id="sourceLangPresets">
+      <option value="auto">자동 감지</option>
+      <option value="en">영어 (en)</option>
+      <option value="ja">일본어 (ja)</option>
+      <option value="zh">중국어 (zh)</option>
+      <option value="ko">한국어 (ko)</option>
+    </datalist>
+    <datalist id="targetLangPresets">
+      <option value="ko">한국어 (ko)</option>
+      <option value="en">영어 (en)</option>
+      <option value="ja">일본어 (ja)</option>
+      <option value="zh">중국어 (zh)</option>
+    </datalist>
+    <datalist id="openaiSttPresets"></datalist>
+    <datalist id="openaiTranslatePresets"></datalist>
+    <datalist id="openaiSummaryPresets"></datalist>
+    <datalist id="localSttPresets"></datalist>
+    <datalist id="ollamaModelPresets"></datalist>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

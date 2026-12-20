@@ -1,0 +1,141 @@
+"""하이브리드 번역 라우터 및 팩토리 모듈."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+from pathlib import Path
+
+from audio2text.config import DEFAULT_TARGET_LANGUAGE, load_env_values
+from audio2text.exceptions import (
+    ConfigError,
+    OfflineFallbackError,
+    ProviderError,
+    ProviderNotAvailableError,
+    TranslationError,
+)
+from audio2text.translator.base import TranslationProvider
+from audio2text.translator.local_translator import OllamaTranslator
+from audio2text.translator.models import TranslationResult
+from audio2text.translator.openai_translator import OpenAITranslator
+
+logger = logging.getLogger(__name__)
+
+
+class HybridTranslationProvider(TranslationProvider):
+    """주 번역기 실패 시 로컬 오프라인 번역기로 자동 폴백하는 하이브리드 라우터."""
+
+    def __init__(
+        self,
+        primary: TranslationProvider,
+        fallback: TranslationProvider,
+        *,
+        on_fallback: Callable[[str, Exception | None], None] | None = None,
+    ) -> None:
+        self._primary = primary
+        self._fallback = fallback
+        self._on_fallback = on_fallback
+
+    @property
+    def name(self) -> str:
+        return f"hybrid({self._primary.name}->{self._fallback.name})"
+
+    @property
+    def model_name(self) -> str:
+        return f"{self._primary.model_name}|{self._fallback.model_name}"
+
+    def is_available(self) -> bool:
+        return self._primary.is_available() or self._fallback.is_available()
+
+    def _notify(self, reason: str, error: Exception | None) -> None:
+        logger.warning("번역 폴백 전환 (%s -> %s): %s", self._primary.name, self._fallback.name, reason)
+        if self._on_fallback is not None:
+            try:
+                self._on_fallback(reason, error)
+            except Exception:
+                logger.exception("on_fallback 콜백 오류")
+
+    def translate_text(
+        self,
+        text: str,
+        *,
+        target_language: str = DEFAULT_TARGET_LANGUAGE,
+        source_language: str = "auto",
+    ) -> TranslationResult:
+        primary_error: Exception | None = None
+
+        if self._primary.is_available():
+            try:
+                return self._primary.translate_text(
+                    text,
+                    target_language=target_language,
+                    source_language=source_language,
+                )
+            except (ProviderError, TranslationError) as exc:
+                primary_error = exc
+                self._notify(str(exc), exc)
+        else:
+            primary_error = ProviderNotAvailableError(
+                f"주 번역 프로바이더({self._primary.name})를 사용할 수 없습니다."
+            )
+            self._notify(str(primary_error), primary_error)
+
+        if not self._fallback.is_available():
+            fallback_error = ProviderNotAvailableError(
+                f"폴백 번역 프로바이더({self._fallback.name})도 사용할 수 없습니다."
+            )
+            raise OfflineFallbackError(
+                "온라인(OpenAI) 및 오프라인(Ollama) 번역 프로바이더를 모두 사용할 수 없습니다.",
+                primary_error=primary_error,
+                fallback_error=fallback_error,
+            ) from fallback_error
+
+        try:
+            return self._fallback.translate_text(
+                text,
+                target_language=target_language,
+                source_language=source_language,
+            )
+        except (ProviderError, TranslationError) as exc:
+            raise OfflineFallbackError(
+                f"주 번역기 실패 후 폴백 번역기({self._fallback.name})도 실패했습니다: {exc}",
+                primary_error=primary_error,
+                fallback_error=exc,
+            ) from exc
+
+
+def create_translator(
+    *,
+    mode: str = "auto",
+    prefer: str = "openai",
+    env_dir: str | Path | None = None,
+    openai_api_key: str | None = None,
+    openai_model: str | None = None,
+    ollama_base_url: str | None = None,
+    ollama_model: str | None = None,
+    on_fallback: Callable[[str, Exception | None], None] | None = None,
+) -> TranslationProvider:
+    """환경변수 또는 명시적 인자 기반으로 번역 프로바이더를 생성합니다."""
+    env = load_env_values(env_dir)
+    api_key = openai_api_key if openai_api_key is not None else (env.get("OPENAI_API_KEY", "").strip() or None)
+    oai_model = (
+        openai_model
+        or env.get("AUDIO2TEXT_OPENAI_TRANSLATE_MODEL", "").strip()
+        or env.get("AUDIO2TEXT_OPENAI_CHAT_MODEL", "").strip()
+        or "gpt-6-luna"
+    )
+    ol_url = ollama_base_url or env.get("AUDIO2TEXT_OLLAMA_BASE_URL", "").strip() or "http://127.0.0.1:11434"
+    ol_model = ollama_model or env.get("AUDIO2TEXT_OLLAMA_MODEL", "").strip() or "qwen2.5:7b"
+
+    cloud = OpenAITranslator(api_key=api_key, model=oai_model)
+    local = OllamaTranslator(base_url=ol_url, model=ol_model)
+
+    if mode == "openai":
+        return cloud
+    if mode == "local":
+        return local
+    if mode == "auto":
+        if prefer == "local":
+            return HybridTranslationProvider(local, cloud, on_fallback=on_fallback)
+        return HybridTranslationProvider(cloud, local, on_fallback=on_fallback)
+    raise ConfigError(f"지원하지 않는 번역 모드입니다: '{mode}' (허용: auto, local, openai)")
