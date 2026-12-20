@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from audio2text.config import TranscribeConfig
+from audio2text.diarization import create_diarizer
 from audio2text.exceptions import Audio2TextError
 from audio2text.formatters.export import SUPPORTED_FORMATS, export_transcript, format_transcript
 from audio2text.pipeline import Transcriber
@@ -66,6 +67,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="Search subdirectories recursively when target is a folder",
     )
     parser.add_argument(
+        "--diarize",
+        action="store_true",
+        help="Identify multiple speakers and populate segment speaker labels",
+    )
+    parser.add_argument(
+        "--num-speakers",
+        type=int,
+        default=None,
+        help="Exact number of speakers for diarization (auto-detected if omitted)",
+    )
+    parser.add_argument(
+        "--diarize-mode",
+        choices=("auto", "acoustic", "pyannote"),
+        default="auto",
+        help="Diarization backend: auto (pyannote -> acoustic fallback), acoustic, or pyannote",
+    )
+    parser.add_argument(
         "--env-dir",
         default=None,
         help="Directory containing .env / .env.local files",
@@ -117,6 +135,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
 
         result = transcriber.transcribe(target_path)
+        if args.diarize:
+            diarizer = create_diarizer(
+                mode=args.diarize_mode,
+                env_dir=args.env_dir,
+                on_fallback=lambda reason, _: print(f"[Notice] Diarization fallback: {reason}", file=sys.stderr),
+            )
+            result, dia_info = diarizer.diarize_transcript(
+                target_path,
+                result,
+                num_speakers=args.num_speakers,
+            )
+            print(
+                f"Diarization: {dia_info.num_speakers} speaker(s) via {dia_info.provider}",
+                file=sys.stderr,
+            )
         if args.output:
             saved = export_transcript(
                 result,

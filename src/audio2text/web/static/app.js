@@ -664,6 +664,12 @@
     formData.append("target_language", readSelectValue("fileTargetLang", "fileTargetLangCustom") || "ko");
     formData.append("translate", String(document.getElementById("fileTranslate").checked));
     formData.append("summarize", String(document.getElementById("fileSummarize").checked));
+    const diarizeEnabled = document.getElementById("fileDiarize").checked;
+    formData.append("diarize", String(diarizeEnabled));
+    const numSpeakersVal = document.getElementById("fileNumSpeakers").value;
+    if (diarizeEnabled && numSpeakersVal) {
+      formData.append("num_speakers", numSpeakersVal);
+    }
 
     fileSubmitBtn.disabled = true;
     fileStatus.textContent = "Transcribing...";
@@ -702,7 +708,10 @@
       if (Array.isArray(data.notices) && data.notices.length > 0) {
         showNotice(data.notices.join(" | "));
       }
-      fileStatus.textContent = `Done (${data.transcript?.provider || ""})`;
+      const diaInfo = data.diarization
+        ? ` · ${data.diarization.num_speakers} speaker(s)`
+        : "";
+      fileStatus.textContent = `Done (${data.transcript?.provider || ""}${diaInfo})`;
     } catch (err) {
       showNotice(err.message);
       fileStatus.textContent = "Error";

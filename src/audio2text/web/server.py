@@ -26,6 +26,7 @@ from audio2text.config import (
     TranscribeConfig,
     validate_language_code,
 )
+from audio2text.diarization import DiarizerProvider, create_diarizer
 from audio2text.exceptions import Audio2TextError
 from audio2text.formatters.export import format_transcript
 from audio2text.models import TranscriptResult
@@ -121,6 +122,7 @@ def create_app(
     | None = None,
     translator_factory: Callable[..., TranslationProvider] | None = None,
     summarizer_factory: Callable[..., SummarizerProvider] | None = None,
+    diarizer_factory: Callable[..., DiarizerProvider] | None = None,
     capture_factory: Callable[..., AudioCaptureBackend] | None = None,
     max_upload_bytes: int = DEFAULT_MAX_UPLOAD_BYTES,
     presets_cache_ttl_seconds: float = _MODEL_PRESETS_CACHE_TTL_SECONDS,
@@ -194,6 +196,7 @@ def create_app(
     resolved_stt_factory = stt_factory or _default_stt_factory
     resolved_translator_factory = translator_factory or create_translator
     resolved_summarizer_factory = summarizer_factory or create_summarizer
+    resolved_diarizer_factory = diarizer_factory or create_diarizer
     resolved_capture_factory = capture_factory or create_capture_backend
 
     session_manager = MeetingSessionManager(
@@ -350,6 +353,8 @@ def create_app(
         local_model: str | None = Form(None),
         translate: bool = Form(False),
         summarize: bool = Form(False),
+        diarize: bool = Form(False),
+        num_speakers: int | None = Form(None),
         title: str | None = Form(None),
     ) -> dict[str, Any]:
         if not file.filename:
@@ -406,6 +411,20 @@ def create_app(
                     transcript = transcriber.transcribe(temp_path)
                     transcript.source_path = file.filename
 
+                    diarization_dict: dict[str, Any] | None = None
+                    if diarize and transcript.segments:
+                        diarizer = resolved_diarizer_factory(
+                            mode="auto",
+                            env_dir=env_dir,
+                            on_fallback=on_fallback,
+                        )
+                        transcript, dia_result = diarizer.diarize_transcript(
+                            temp_path,
+                            transcript,
+                            num_speakers=num_speakers,
+                        )
+                        diarization_dict = dia_result.to_dict()
+
                     translations_list: list[dict[str, Any]] = []
                     translated_objs = None
                     if translate and transcript.segments:
@@ -445,6 +464,7 @@ def create_app(
 
                     return {
                         "transcript": transcript.to_dict(),
+                        "diarization": diarization_dict,
                         "translations": translations_list,
                         "memo": memo_dict,
                         "exports": {

@@ -66,5 +66,9 @@ class SummarizationError(Audio2TextError):
     """Raised when meeting notes summarization fails."""
 
 
+class DiarizationError(Audio2TextError):
+    """Raised when speaker diarization fails."""
+
+
 class WebServerError(Audio2TextError):
     """Raised when starting or running the local web server or desktop wrapper fails."""

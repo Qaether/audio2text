@@ -168,6 +168,21 @@
             <input type="checkbox" id="fileSummarize" />
             Generate Meeting Notes
           </label>
+          <label class="checkbox-label">
+            <input type="checkbox" id="fileDiarize" />
+            Identify Speakers (Diarization)
+          </label>
+          <label>
+            Speakers
+            <select id="fileNumSpeakers">
+              <option value="">Auto-detect</option>
+              <option value="2">2 Speakers</option>
+              <option value="3">3 Speakers</option>
+              <option value="4">4 Speakers</option>
+              <option value="5">5 Speakers</option>
+              <option value="6">6 Speakers</option>
+            </select>
+          </label>
           <div class="actions-row full-span">
             <button type="submit" class="primary-btn" id="fileSubmitBtn">Start Transcription</button>
             <span class="status-pill" id="fileStatus">Idle</span>

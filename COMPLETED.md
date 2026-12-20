@@ -12,7 +12,7 @@ Tracks milestone completion and test verification results for `audio2text`. Upda
 | **Phase 1: Audio File → Original Transcript (`audio2text`)** | ✅ Done | 8 / 8 |
 | **Phase 2: Real-Time Capture · Translation · Meeting Notes** | ✅ Done | 3 / 3 |
 | **Phase 3: Local Web UI, Settings & Desktop Wrapper** | ✅ Done | 2 / 2 |
-| **Phase 4: Multi-Speaker Diarization Plugin (`diarization`)** | ⬜ Pending | 0 / 1 |
+| **Phase 4: Multi-Speaker Diarization Plugin (`diarization`)** | ✅ Done | 1 / 1 |
 
 ---
 
@@ -55,7 +55,7 @@ Tracks milestone completion and test verification results for `audio2text`. Upda
 
 ## Phase 4 — Multi-Speaker Diarization Plugin (`diarization`)
 
-- [ ] **4.1** Independent multi-speaker diarization plugin populating `TranscriptSegment.speaker`
+- [x] **4.1** Independent multi-speaker diarization plugin (`diarization/`: `SpeakerTurn`, `DiarizationResult`, `align_speakers`, zero-dependency `AcousticDiarizer`, optional `PyannoteDiarizer`, `HybridDiarizerProvider`, CLI `--diarize`, Web UI `Identify Speakers`) (2026-12-21)
 
 ---
 
@@ -74,3 +74,4 @@ Tracks milestone completion and test verification results for `audio2text`. Upda
 | 2026-12-21 | Full English Localization & Expanded Target Languages | Converted UI, docs, scripts, CLI, and error messages to English; expanded Settings & session target language presets to `ko`, `en`, `zh`, `ja`, `fr`, `es`, `de` (+ custom ISO 639-1) |
 | 2026-12-21 | Exception & Error Handling Audit | Eliminated all silent `except ...: pass` blocks across `src/audio2text/`, hardened `web/cli.py`, `/api/health`, WASAPI loopback thread, async translation recovery, and `app.js` WS/clipboard error handling; `uv run --no-sync pytest` **37/37 passed** |
 | 2026-12-21 | Full Code Review Fixes & Hardening | Added local Origin CSRF/WebSocket guard (`server.py`), fixed DOM XSS (`app.js`), guaranteed `stop_meeting()` cleanup & concurrent `start_meeting()` guard (`session.py`), added app-scoped `LocalWhisperProvider` cache and 5-minute OpenAI/Ollama presets TTL cache + `force_refresh`, streamed file uploads with 500 MB limit (`HTTP 413`), fixed headless `pythonw` `--browser-fallback` stdin wait (`launcher.py`), handled `uvicorn` `SystemExit` (`web/cli.py`), hardened `HybridSummarizerProvider` fallback callback, and tightened extractive `_ACTION_CUES`; `uv run --no-sync pytest` **44/44 passed** |
+| 2026-12-21 | Phase 4 Complete (`diarization`) | Added standalone `diarization/` plugin module (`AcousticDiarizer` pure-NumPy MFCC/pitch clustering, optional `PyannoteDiarizer`, `HybridDiarizerProvider`, `align_speakers`), opt-in CLI (`--diarize`, `--num-speakers`, `--diarize-mode`) and Web UI (`Identify Speakers`) integration; `uv run --no-sync pytest` **49/49 passed** |

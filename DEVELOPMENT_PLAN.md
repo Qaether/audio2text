@@ -71,8 +71,9 @@ flowchart LR
 - Offline-capable FastAPI + WebSocket local Web UI with icon-first top navigation bar, hover tooltips, screen reset, full-width responsive layout, and expanded target language selector (`ko`, `en`, `zh`, `ja`, `fr`, `es`, `de`, custom ISO 639-1)
 - `pywebview` desktop wrapper with `--always-on-top` and `--overlay` mini caption bar + Windows/macOS one-click install and double-click launcher scripts
 
-### Phase 4 — Multi-Speaker Diarization Plugin (`diarization`) [Planned]
-- Standalone plugin module populating `TranscriptSegment.speaker` for single-file and offline multi-speaker recordings without altering existing pipelines
+### Phase 4 — Multi-Speaker Diarization Plugin (`diarization`) [Completed]
+- Standalone plugin module (`diarization/`: `AcousticDiarizer` pure-NumPy offline MFCC/pitch clustering + optional `PyannoteDiarizer` neural adapter + `HybridDiarizerProvider` + `align_speakers`) populating `TranscriptSegment.speaker` for single-file and offline multi-speaker recordings without altering existing pipelines
+- Opt-in integration in CLI (`--diarize`, `--num-speakers`, `--diarize-mode`) and Web UI (`Audio File` tab `Identify Speakers`)
 
 ---
 
@@ -102,6 +103,7 @@ audio2text/
 │       ├── realtime/               # VAD, Windows WASAPI, macOS virtual audio, streamer
 │       ├── translator/             # OpenAI, Ollama, hybrid translator
 │       ├── summarizer/             # OpenAI, Ollama, offline extractive, hybrid summarizer
+│       ├── diarization/            # Acoustic & optional pyannote multi-speaker diarization plugin
 │       ├── web/                    # FastAPI + WebSocket server & zero-CDN static UI
 │       ├── desktop/                # pywebview native window & overlay launcher
 │       ├── pipeline.py             # High-level Transcriber facade

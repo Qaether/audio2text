@@ -1,7 +1,7 @@
 """Public package interface for audio2text.
 
 Every subpackage (`audio`, `providers`, `formatters`, `realtime`, `translator`,
-`summarizer`, `settings_store`, `web`, `desktop`) can be imported and used standalone.
+`summarizer`, `diarization`, `settings_store`, `web`, `desktop`) can be imported and used standalone.
 """
 
 from audio2text.config import (
@@ -12,12 +12,23 @@ from audio2text.config import (
     TranscribeConfig,
     validate_language_code,
 )
+from audio2text.diarization import (
+    AcousticDiarizer,
+    DiarizationResult,
+    DiarizerProvider,
+    HybridDiarizerProvider,
+    PyannoteDiarizer,
+    SpeakerTurn,
+    align_speakers,
+    create_diarizer,
+)
 from audio2text.exceptions import (
     Audio2TextError,
     AudioCaptureError,
     AudioChunkError,
     AudioLoadError,
     ConfigError,
+    DiarizationError,
     ExportError,
     OfflineFallbackError,
     ProviderError,
@@ -34,6 +45,7 @@ from audio2text.settings_store import AppSettings, SettingsStore, get_model_pres
 __version__ = "0.1.0"
 
 __all__ = [
+    "AcousticDiarizer",
     "AppSettings",
     "Audio2TextError",
     "AudioCaptureError",
@@ -45,13 +57,19 @@ __all__ = [
     "DEFAULT_SOURCE_LANGUAGE_PRESETS",
     "DEFAULT_TARGET_LANGUAGE",
     "DEFAULT_TARGET_LANGUAGE_PRESETS",
+    "DiarizationError",
+    "DiarizationResult",
+    "DiarizerProvider",
     "ExportError",
+    "HybridDiarizerProvider",
     "LANGUAGE_LABELS",
     "OfflineFallbackError",
     "ProviderError",
     "ProviderExecutionError",
     "ProviderNotAvailableError",
+    "PyannoteDiarizer",
     "SettingsStore",
+    "SpeakerTurn",
     "SummarizationError",
     "TranscribeConfig",
     "Transcriber",
@@ -60,6 +78,8 @@ __all__ = [
     "TranslationError",
     "WebServerError",
     "__version__",
+    "align_speakers",
+    "create_diarizer",
     "get_model_presets",
     "validate_language_code",
 ]

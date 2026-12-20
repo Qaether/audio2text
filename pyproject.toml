@@ -30,6 +30,9 @@ web = [
 desktop = [
     "pywebview>=5.3.0",
 ]
+diarization = [
+    "pyannote.audio>=3.3.0",
+]
 
 [dependency-groups]
 dev = [
