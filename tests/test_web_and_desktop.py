@@ -556,3 +556,51 @@ def test_session_forced_split_triggers_sliding_context_and_refine(tmp_path: Path
     assert "어제 회의에서 논의한 내용을 오늘 바로 반영하기로 했습니다." in refine_msgs[0]["data"]["segment"]["text"]
     assert len(mgr._entries) == 1
     assert mgr._entries[0]["refined"] is True
+
+
+def test_slow_speaker_incomplete_utterance_auto_merges_without_forced_split(tmp_path: Path) -> None:
+    from audio2text.realtime.models import RealtimeTranscriptEvent
+    from audio2text.web.session import MeetingSessionManager, is_incomplete_utterance
+
+    # Multilingual incomplete-clause detection
+    assert is_incomplete_utterance("오늘 회의에서 결정한 내용은") is True
+    assert is_incomplete_utterance("그래서 다음 주까지 진행하려고 하는데") is True
+    assert is_incomplete_utterance("We planned to launch because") is True
+    assert is_incomplete_utterance("明日の会議ですが") is True
+    assert is_incomplete_utterance("오늘 회의는 여기서 마치겠습니다.") is False
+    assert is_incomplete_utterance("We will ship on Friday.") is False
+
+    store = SettingsStore(storage_path=tmp_path / "settings.json", env_dir=tmp_path)
+    mgr = MeetingSessionManager(env_dir=tmp_path, settings_store=store)
+    mgr._translator = _FakeTranslator()
+    mgr._enable_translation = True
+    mgr._target_language = "en"
+
+    broadcasts: list[dict[str, Any]] = []
+    mgr._broadcast = broadcasts.append  # type: ignore[method-assign]
+
+    # Slow speaker pauses mid-sentence -> forced_split=False, but ends with Korean particle "은"
+    mgr._handle_segment(
+        RealtimeTranscriptEvent(
+            segment=TranscriptSegment(start=0.0, end=2.0, text="오늘 회의에서 결정한 내용은", language="ko", speaker="me"),
+            channel="me",
+            provider="cloud:openai-realtime",
+            forced_split=False,
+        )
+    )
+    mgr._handle_segment(
+        RealtimeTranscriptEvent(
+            segment=TranscriptSegment(start=2.8, end=5.0, text="금요일에 출시하는 것입니다.", language="ko", speaker="me"),
+            channel="me",
+            provider="cloud:openai-realtime",
+            forced_split=False,
+        )
+    )
+
+    refine_msgs = [m for m in broadcasts if m.get("type") == "refine"]
+    assert len(refine_msgs) == 1
+    assert refine_msgs[0]["data"]["anchor_id"] == 1
+    assert refine_msgs[0]["data"]["merged_ids"] == [2]
+    assert "오늘 회의에서 결정한 내용은 금요일에 출시하는 것입니다." in refine_msgs[0]["data"]["segment"]["text"]
+    assert len(mgr._entries) == 1
+    assert mgr._entries[0]["refined"] is True

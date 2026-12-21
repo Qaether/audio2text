@@ -28,6 +28,13 @@ logger = logging.getLogger(__name__)
 
 OPENAI_REALTIME_TRANSCRIPTION_URL = "wss://api.openai.com/v1/realtime?intent=transcription"
 _REALTIME_SAMPLE_RATE = 24000
+_CLAUSE_ENDINGS: tuple[str, ...] = (".", "?", "!", "。", "？", "！")
+
+
+def _has_clause_boundary(text: str) -> bool:
+    """Return True if streaming partial text ends at a clean sentence/clause boundary."""
+    stripped = text.strip()
+    return bool(stripped) and stripped.endswith(_CLAUSE_ENDINGS)
 
 
 def _resample_to_24k(samples: np.ndarray, sample_rate: int) -> np.ndarray:
@@ -94,6 +101,8 @@ class OpenAIRealtimeTranscriber:
         model: str = "gpt-transcribe",
         language: str = "auto",
         vad_eagerness: str = "auto",
+        early_commit_clause_seconds: float = 7.0,
+        max_continuous_seconds: float = 12.0,
         on_segment: Callable[[RealtimeTranscriptEvent], None] | None = None,
         on_partial: Callable[[AudioChannel, str], None] | None = None,
         on_error: Callable[[Exception], None] | None = None,
@@ -105,6 +114,8 @@ class OpenAIRealtimeTranscriber:
         self._model = model
         self._language = validate_language_code(language, allow_auto=True)
         self._vad_eagerness = vad_eagerness if vad_eagerness in {"auto", "low", "medium", "high"} else "auto"
+        self._early_commit_clause_seconds = max(2.0, early_commit_clause_seconds)
+        self._max_continuous_seconds = max(self._early_commit_clause_seconds + 1.0, max_continuous_seconds)
         self._on_segment = on_segment
         self._on_partial = on_partial
         self._on_error = on_error
@@ -245,6 +256,31 @@ class OpenAIRealtimeTranscriber:
 
                 partial_by_item: dict[str, str] = {}
                 turn_start_ts: float = 0.0
+                speech_started_wall: float | None = None
+                last_commit_wall: float = 0.0
+                forced_commit_pending: bool = False
+
+                async def _maybe_early_commit(partial_text: str = "") -> None:
+                    nonlocal speech_started_wall, last_commit_wall, forced_commit_pending
+                    if speech_started_wall is None:
+                        return
+                    now = time.monotonic()
+                    elapsed = now - speech_started_wall
+                    if (now - last_commit_wall) < 2.5:
+                        return
+                    hit_clause = (
+                        elapsed >= self._early_commit_clause_seconds
+                        and _has_clause_boundary(partial_text)
+                    )
+                    hit_ceiling = elapsed >= self._max_continuous_seconds
+                    if hit_clause or hit_ceiling:
+                        last_commit_wall = now
+                        speech_started_wall = now
+                        forced_commit_pending = hit_ceiling and not hit_clause
+                        try:
+                            await ws.send(json.dumps({"type": "input_audio_buffer.commit"}))
+                        except Exception as exc:
+                            logger.debug("Early commit send skipped: %s", exc)
 
                 async def _sender() -> None:
                     assert self._audio_queue is not None
@@ -262,9 +298,10 @@ class OpenAIRealtimeTranscriber:
                                 }
                             )
                         )
+                        await _maybe_early_commit()
 
                 async def _receiver() -> None:
-                    nonlocal turn_start_ts
+                    nonlocal turn_start_ts, speech_started_wall, forced_commit_pending
                     async for raw_msg in ws:
                         if self._stop_event.is_set():
                             break
@@ -276,19 +313,27 @@ class OpenAIRealtimeTranscriber:
 
                         if ev_type == "input_audio_buffer.speech_started":
                             turn_start_ts = round(max(0.0, time.monotonic() - self._session_start), 3)
+                            speech_started_wall = time.monotonic()
                         elif ev_type == "conversation.item.input_audio_transcription.delta":
                             item_id = str(ev.get("item_id") or "default")
                             delta = str(ev.get("delta") or "")
                             if delta:
+                                if speech_started_wall is None:
+                                    speech_started_wall = time.monotonic()
                                 partial_by_item[item_id] = partial_by_item.get(item_id, "") + delta
+                                current_partial = partial_by_item[item_id].strip()
                                 if self._on_partial is not None:
                                     try:
-                                        self._on_partial(self._active_channel, partial_by_item[item_id].strip())
+                                        self._on_partial(self._active_channel, current_partial)
                                     except Exception:
                                         logger.exception("Error in on_partial callback")
+                                await _maybe_early_commit(current_partial)
                         elif ev_type == "conversation.item.input_audio_transcription.completed":
                             item_id = str(ev.get("item_id") or "default")
                             partial_by_item.pop(item_id, None)
+                            speech_started_wall = None
+                            was_forced = forced_commit_pending
+                            forced_commit_pending = False
                             text = str(ev.get("transcript") or "").strip()
                             if not text:
                                 continue
@@ -313,7 +358,7 @@ class OpenAIRealtimeTranscriber:
                                             channel=self._active_channel,
                                             is_final=True,
                                             provider="cloud:openai-realtime",
-                                            forced_split=False,
+                                            forced_split=was_forced,
                                         )
                                     )
                                 except Exception:

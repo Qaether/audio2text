@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -38,6 +39,46 @@ from audio2text.translator import TranslationProvider, create_translator
 from audio2text.translator.models import TranslatedSegment
 
 logger = logging.getLogger(__name__)
+
+_TERMINAL_PUNCT = (".", "?", "!", "。", "？", "！")
+_TRAILING_PUNCT = (",", "、", "，", "…", "...", "-", "—", ":", ";")
+_EN_INCOMPLETE_ENDINGS: frozenset[str] = frozenset(
+    {
+        "and", "but", "or", "so", "because", "that", "which", "who", "if",
+        "when", "while", "with", "for", "to", "of", "in", "on", "at",
+        "the", "a", "an", "um", "uh", "like", "then",
+    }
+)
+_KO_INCOMPLETE_SUFFIXES: tuple[str, ...] = (
+    "는데", "은데", "ㄴ데", "해서", "하고", "니까", "으면", "지만", "면서",
+    "에서", "으로", "때문에", "그리고", "그런데", "그래서", "하지만", "또는",
+    "은", "는", "이", "가", "을", "를", "의", "도", "만", "와", "과",
+)
+_JA_INCOMPLETE_SUFFIXES: tuple[str, ...] = ("けど", "けれど", "ので", "から", "して", "て", "が", "は", "を", "に", "で", "と")
+_ZH_INCOMPLETE_SUFFIXES: tuple[str, ...] = ("但是", "因为", "所以", "而且", "如果", "虽然", "和", "的")
+
+
+def is_incomplete_utterance(text: str) -> bool:
+    """Detect mid-sentence fragments from slow/pausing speakers that should merge with the next chunk."""
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return False
+    if cleaned.endswith(_TERMINAL_PUNCT):
+        return False
+    if cleaned.endswith(_TRAILING_PUNCT):
+        return True
+
+    tokens = cleaned.split()
+    last_token = tokens[-1].lower().strip("\"'()[]") if tokens else ""
+    if last_token in _EN_INCOMPLETE_ENDINGS:
+        return True
+    if cleaned.endswith(_KO_INCOMPLETE_SUFFIXES) and len(cleaned) >= 2:
+        return True
+    if cleaned.endswith(_JA_INCOMPLETE_SUFFIXES) and len(cleaned) >= 2:
+        return True
+    if cleaned.endswith(_ZH_INCOMPLETE_SUFFIXES) and len(cleaned) >= 2:
+        return True
+    return False
 
 
 def _dedupe_join(parts: list[str]) -> str:
@@ -305,18 +346,31 @@ class MeetingSessionManager:
             context = list(self._recent_context_by_channel.get(event.channel, []))[-1:]
 
             refine_chain: list[dict[str, Any]] | None = None
+            is_fragment = event.forced_split or is_incomplete_utterance(segment.text)
             if should_translate:
+                now_wall = time.monotonic()
                 chain = self._forced_split_chain_by_channel.setdefault(event.channel, [])
-                if event.forced_split:
+                # Discard stale fragments if > 10s passed without continuation
+                if chain and (now_wall - float(chain[-1].get("wall_ts", now_wall))) > 10.0:
+                    chain.clear()
+
+                if is_fragment:
                     if not chain:
-                        chain.append({"id": entry_id, "segment": segment, "prior_context": list(context)})
+                        chain.append(
+                            {
+                                "id": entry_id,
+                                "segment": segment,
+                                "prior_context": list(context),
+                                "wall_ts": now_wall,
+                            }
+                        )
                     else:
-                        chain.append({"id": entry_id, "segment": segment})
+                        chain.append({"id": entry_id, "segment": segment, "wall_ts": now_wall})
                     if len(chain) >= 3:
                         refine_chain = list(chain)
                         chain.clear()
                 elif chain:
-                    chain.append({"id": entry_id, "segment": segment})
+                    chain.append({"id": entry_id, "segment": segment, "wall_ts": now_wall})
                     refine_chain = list(chain)
                     chain.clear()
 
