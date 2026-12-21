@@ -200,6 +200,36 @@ def test_remote_low_volume_loopback_triggers_vad_and_agc() -> None:
     assert len(received_peaks) == 1
     # AGC boosted 0.002 peak by 60x -> 0.12 (clearly audible for Whisper/OpenAI STT)
     assert received_peaks[0] >= 0.10
+
+
+def test_vad_pre_roll_and_forced_split_overlap_prevent_dropped_words() -> None:
+    sr = 16000
+    vad = EnergyVAD(
+        sample_rate=sr,
+        energy_threshold=0.02,
+        min_speech_seconds=0.2,
+        silence_duration_seconds=0.4,
+        max_utterance_seconds=1.0,
+        pre_roll_seconds=0.2,
+        overlap_seconds=0.3,
+    )
+    silence = np.zeros(int(sr * 0.2), dtype=np.float32)
+    speech = (0.3 * np.sin(2 * np.pi * 440.0 * np.linspace(0, 0.2, int(sr * 0.2)))).astype(np.float32)
+
+    # Pre-roll silence frame before speech
+    assert vad.push(silence) is None
+    # 4 speech frames (0.8s) + 0.2s pre-roll = 1.0s -> triggers forced max_utterance_seconds split
+    assert vad.push(speech) is None
+    assert vad.push(speech) is None
+    assert vad.push(speech) is None
+    emitted1 = vad.push(speech)
+    assert emitted1 is not None
+    assert emitted1.size == int(sr * 1.0)
+
+    # Overlap tail (0.3s) is retained in buffer, so flushing immediately emits the retained tail
+    emitted2 = vad.flush()
+    assert emitted2 is not None
+    assert emitted2.size == int(sr * 0.3)
     assert isinstance(create_capture_backend("both", platform_name="win32"), DualChannelCapture)
 
     with pytest.raises(AudioCaptureError):

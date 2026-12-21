@@ -49,9 +49,11 @@ class RealtimeTranscriber:
         *,
         language: str = "auto",
         vad_energy_threshold: float = 0.0004,
-        vad_min_speech_seconds: float = 0.35,
+        vad_min_speech_seconds: float = 0.20,
         vad_silence_seconds: float = 0.45,
         vad_max_utterance_seconds: float = 6.0,
+        vad_pre_roll_seconds: float = 0.30,
+        vad_overlap_seconds: float = 0.40,
         on_segment: Callable[[RealtimeTranscriptEvent], None] | None = None,
         on_error: Callable[[Exception], None] | None = None,
     ) -> None:
@@ -63,12 +65,15 @@ class RealtimeTranscriber:
             "min_speech_seconds": vad_min_speech_seconds,
             "silence_duration_seconds": vad_silence_seconds,
             "max_utterance_seconds": vad_max_utterance_seconds,
+            "pre_roll_seconds": vad_pre_roll_seconds,
+            "overlap_seconds": vad_overlap_seconds,
         }
         self._on_segment = on_segment
         self._on_error = on_error
 
         self._vads: dict[AudioChannel, EnergyVAD] = {}
         self._utterance_start: dict[AudioChannel, float] = {}
+        self._last_prompt_by_channel: dict[AudioChannel, str] = {}
         self._work_queue: queue.Queue[tuple[AudioChannel, np.ndarray, int, float] | None] = queue.Queue()
         self._segments: list[TranscriptSegment] = []
         self._segments_lock = threading.Lock()
@@ -115,17 +120,22 @@ class RealtimeTranscriber:
         start_offset: float,
     ) -> None:
         normalized_samples = _normalize_utterance_for_stt(samples)
+        prev_prompt = self._last_prompt_by_channel.get(channel)
         try:
             result = self._stt.transcribe_pcm(
                 normalized_samples,
                 sample_rate=sample_rate,
                 language=self._language,
+                prompt=prev_prompt,
             )
         except ProviderError as exc:
             logger.warning("Real-time STT error: %s", exc)
             if self._on_error is not None:
                 self._on_error(exc)
             return
+
+        if result.text:
+            self._last_prompt_by_channel[channel] = result.text[-120:].strip()
 
         if result.language and result.language != "unknown":
             self._detected_language = result.language

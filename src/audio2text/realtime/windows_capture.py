@@ -40,7 +40,7 @@ class SoundDeviceMicCapture(AudioCaptureBackend):
         *,
         device: int | str | None = None,
         sample_rate: int = 16000,
-        block_duration_seconds: float = 0.25,
+        block_duration_seconds: float = 0.10,
         channel: AudioChannel = "me",
     ) -> None:
         if sample_rate <= 0:
@@ -161,7 +161,7 @@ class WindowsWASAPILoopbackCapture(AudioCaptureBackend):
         self,
         *,
         device: int | str | None = None,
-        block_duration_seconds: float = 0.25,
+        block_duration_seconds: float = 0.10,
         channel: AudioChannel = "remote",
     ) -> None:
         self._device = device
