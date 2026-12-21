@@ -192,13 +192,15 @@ class OpenAIRealtimeTranscriber:
         loop = self._loop
         audio_q = self._audio_queue
         if loop is not None and not loop.is_closed() and audio_q is not None:
+            chunk_ms = float(pcm_24k.size) / float(_REALTIME_SAMPLE_RATE) * 1000.0
+
             def _enqueue() -> None:
                 try:
-                    audio_q.put_nowait((chunk.channel, b64, chunk.timestamp))
+                    audio_q.put_nowait((chunk.channel, b64, chunk_ms))
                 except asyncio.QueueFull:
                     try:
                         audio_q.get_nowait()
-                        audio_q.put_nowait((chunk.channel, b64, chunk.timestamp))
+                        audio_q.put_nowait((chunk.channel, b64, chunk_ms))
                     except (asyncio.QueueEmpty, asyncio.QueueFull) as exc:
                         logger.debug("Dropped stale realtime audio frame on full queue: %s", exc)
 
@@ -264,11 +266,12 @@ class OpenAIRealtimeTranscriber:
                 turn_start_ts: float = 0.0
                 speech_started_wall: float | None = None
                 last_commit_wall: float = 0.0
+                uncommitted_audio_ms: float = 0.0
                 forced_commit_pending: bool = False
 
                 async def _maybe_early_commit(partial_text: str = "") -> None:
-                    nonlocal speech_started_wall, last_commit_wall, forced_commit_pending
-                    if speech_started_wall is None:
+                    nonlocal speech_started_wall, last_commit_wall, uncommitted_audio_ms, forced_commit_pending
+                    if speech_started_wall is None or uncommitted_audio_ms < 500.0:
                         return
                     now = time.monotonic()
                     elapsed = now - speech_started_wall
@@ -281,7 +284,8 @@ class OpenAIRealtimeTranscriber:
                     hit_ceiling = elapsed >= self._max_continuous_seconds
                     if hit_clause or hit_ceiling:
                         last_commit_wall = now
-                        speech_started_wall = now
+                        speech_started_wall = None
+                        uncommitted_audio_ms = 0.0
                         forced_commit_pending = hit_ceiling and not hit_clause
                         try:
                             await ws.send(json.dumps({"type": "input_audio_buffer.commit"}))
@@ -289,12 +293,13 @@ class OpenAIRealtimeTranscriber:
                             logger.debug("Early commit send skipped: %s", exc)
 
                 async def _sender() -> None:
+                    nonlocal uncommitted_audio_ms
                     assert self._audio_queue is not None
                     while True:
                         item = await self._audio_queue.get()
                         if item is None:
                             break
-                        channel, b64_audio, _ts = item
+                        channel, b64_audio, chunk_ms = item
                         self._active_channel = channel
                         await ws.send(
                             json.dumps(
@@ -304,10 +309,11 @@ class OpenAIRealtimeTranscriber:
                                 }
                             )
                         )
+                        uncommitted_audio_ms += chunk_ms
                         await _maybe_early_commit()
 
                 async def _receiver() -> None:
-                    nonlocal turn_start_ts, speech_started_wall, forced_commit_pending
+                    nonlocal turn_start_ts, speech_started_wall, uncommitted_audio_ms, forced_commit_pending
                     async for raw_msg in ws:
                         if self._stop_event.is_set():
                             break
@@ -320,6 +326,9 @@ class OpenAIRealtimeTranscriber:
                         if ev_type == "input_audio_buffer.speech_started":
                             turn_start_ts = round(max(0.0, time.monotonic() - self._session_start), 3)
                             speech_started_wall = time.monotonic()
+                        elif ev_type in ("input_audio_buffer.committed", "input_audio_buffer.speech_stopped"):
+                            uncommitted_audio_ms = 0.0
+                            speech_started_wall = None
                         elif ev_type == "conversation.item.input_audio_transcription.delta":
                             item_id = str(ev.get("item_id") or "default")
                             delta = str(ev.get("delta") or "")
@@ -370,7 +379,10 @@ class OpenAIRealtimeTranscriber:
                                 except Exception:
                                     logger.exception("Error in on_segment callback")
                         elif ev_type == "error":
-                            err_msg = ev.get("error", {}).get("message", str(ev))
+                            err_msg = str(ev.get("error", {}).get("message", ev))
+                            if "buffer too small" in err_msg.lower():
+                                logger.debug("Ignoring benign concurrent commit race: %s", err_msg)
+                                continue
                             logger.warning("OpenAI Realtime stream error: %s", err_msg)
                             if self._on_error is not None:
                                 self._on_error(ProviderNotAvailableError(f"OpenAI Realtime error: {err_msg}"))
