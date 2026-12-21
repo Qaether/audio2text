@@ -14,6 +14,22 @@ from audio2text.realtime.base import AudioCaptureBackend, ChunkCallback
 from audio2text.realtime.models import AudioChannel, AudioDeviceInfo, RealtimeAudioChunk
 
 logger = logging.getLogger(__name__)
+_TARGET_SAMPLE_RATE = 16000
+
+
+def _resample_mono_to_16k(pcm: np.ndarray, sample_rate: int) -> tuple[np.ndarray, int]:
+    """Downsample mono float32 PCM to 16 kHz for optimal STT accuracy and upload speed."""
+    if sample_rate == _TARGET_SAMPLE_RATE or pcm.size == 0:
+        return pcm, sample_rate
+    if sample_rate % _TARGET_SAMPLE_RATE == 0:
+        factor = sample_rate // _TARGET_SAMPLE_RATE
+        usable = (pcm.size // factor) * factor
+        if usable > 0:
+            return pcm[:usable].reshape(-1, factor).mean(axis=1).astype(np.float32), _TARGET_SAMPLE_RATE
+    target_len = max(1, int(round(pcm.size * _TARGET_SAMPLE_RATE / float(sample_rate))))
+    x_old = np.linspace(0.0, 1.0, pcm.size, endpoint=False)
+    x_new = np.linspace(0.0, 1.0, target_len, endpoint=False)
+    return np.interp(x_new, x_old, pcm).astype(np.float32), _TARGET_SAMPLE_RATE
 
 
 class SoundDeviceMicCapture(AudioCaptureBackend):
@@ -31,7 +47,8 @@ class SoundDeviceMicCapture(AudioCaptureBackend):
             raise AudioCaptureError(f"Sample rate must be positive: {sample_rate}")
         self._device = device
         self._sample_rate = sample_rate
-        self._block_size = max(1, int(sample_rate * block_duration_seconds))
+        self._block_duration = max(0.05, block_duration_seconds)
+        self._block_size = max(1, int(sample_rate * self._block_duration))
         self._channel: AudioChannel = channel
         self._stream: Any | None = None
         self._running = False
@@ -85,13 +102,25 @@ class SoundDeviceMicCapture(AudioCaptureBackend):
 
         self._start_time = time.monotonic()
 
+        # Open microphone at its native default_samplerate (e.g. 44.1/48 kHz) because
+        # some Windows drivers (e.g. Senary Audio MME) attenuate/drop audio at forced 16 kHz.
+        try:
+            dev_info = sd.query_devices(self._device, kind="input")
+            native_sr = int(dev_info.get("default_samplerate") or self._sample_rate)
+            if native_sr <= 0:
+                native_sr = self._sample_rate
+        except Exception:
+            native_sr = self._sample_rate
+        native_block = max(1, int(native_sr * self._block_duration))
+
         def _sd_callback(indata: np.ndarray, frames: int, time_info: Any, status: Any) -> None:
             if not self._running:
                 return
             mono = np.mean(indata, axis=1).astype(np.float32) if indata.ndim > 1 else indata.astype(np.float32)
+            pcm_16k, out_sr = _resample_mono_to_16k(mono.copy(), native_sr)
             chunk = RealtimeAudioChunk(
-                samples=mono.copy(),
-                sample_rate=self._sample_rate,
+                samples=pcm_16k,
+                sample_rate=out_sr,
                 timestamp=round(time.monotonic() - self._start_time, 3),
                 channel=self._channel,
             )
@@ -100,10 +129,10 @@ class SoundDeviceMicCapture(AudioCaptureBackend):
         try:
             self._stream = sd.InputStream(
                 device=self._device,
-                samplerate=self._sample_rate,
+                samplerate=native_sr,
                 channels=1,
                 dtype="float32",
-                blocksize=self._block_size,
+                blocksize=native_block,
                 callback=_sd_callback,
             )
             self._running = True
@@ -141,6 +170,8 @@ class WindowsWASAPILoopbackCapture(AudioCaptureBackend):
         self._running = False
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
+        self._stream: Any | None = None
+        self._pa: Any | None = None
 
     @property
     def is_running(self) -> bool:
@@ -203,6 +234,46 @@ class WindowsWASAPILoopbackCapture(AudioCaptureBackend):
             channels = max(1, int(dev_info.get("maxInputChannels", 2)))
             sample_rate = max(8000, int(dev_info.get("defaultSampleRate", 48000)))
             frames_per_buffer = max(256, int(sample_rate * self._block_duration))
+        except AudioCaptureError:
+            p.terminate()
+            raise
+        except Exception as exc:
+            p.terminate()
+            raise AudioCaptureError(f"Failed to query WASAPI loopback device: {exc}") from exc
+        self._stop_event.clear()
+        self._running = True
+        start_time = time.monotonic()
+        last_audio_time = [start_time]
+
+        def _stream_callback(
+            in_data: bytes | None,
+            frame_count: int,
+            time_info: Any,
+            status_flags: int,
+        ) -> tuple[None, int]:
+            del frame_count, time_info, status_flags
+            if self._stop_event.is_set() or not in_data:
+                return (None, pyaudio.paComplete if self._stop_event.is_set() else pyaudio.paContinue)
+            try:
+                pcm = np.frombuffer(in_data, dtype=np.int16).astype(np.float32) / 32768.0
+                if channels > 1:
+                    pcm = pcm.reshape(-1, channels).mean(axis=1)
+                pcm_16k, out_sr = _resample_mono_to_16k(pcm, sample_rate)
+                now = time.monotonic()
+                last_audio_time[0] = now
+                callback(
+                    RealtimeAudioChunk(
+                        samples=pcm_16k,
+                        sample_rate=out_sr,
+                        timestamp=round(now - start_time, 3),
+                        channel=self._channel,
+                    )
+                )
+            except Exception as exc:
+                logger.warning("WASAPI loopback callback error: %s", exc)
+            return (None, pyaudio.paContinue)
+
+        try:
             stream = p.open(
                 format=pyaudio.paInt16,
                 channels=channels,
@@ -210,50 +281,57 @@ class WindowsWASAPILoopbackCapture(AudioCaptureBackend):
                 input=True,
                 input_device_index=int(dev_info["index"]),
                 frames_per_buffer=frames_per_buffer,
+                stream_callback=_stream_callback,
             )
-        except AudioCaptureError:
-            p.terminate()
-            raise
+            stream.start_stream()
         except Exception as exc:
+            self._running = False
             p.terminate()
             raise AudioCaptureError(f"Failed to open WASAPI loopback stream: {exc}") from exc
 
-        self._stop_event.clear()
-        self._running = True
-        start_time = time.monotonic()
+        self._stream = stream
+        self._pa = p
+        silence_samples = np.zeros(max(1, int(_TARGET_SAMPLE_RATE * self._block_duration)), dtype=np.float32)
 
-        def _loop() -> None:
-            try:
-                while not self._stop_event.is_set():
-                    raw = stream.read(frames_per_buffer, exception_on_overflow=False)
-                    pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-                    if channels > 1:
-                        pcm = pcm.reshape(-1, channels).mean(axis=1)
-                    callback(
-                        RealtimeAudioChunk(
-                            samples=pcm,
-                            sample_rate=sample_rate,
-                            timestamp=round(time.monotonic() - start_time, 3),
-                            channel=self._channel,
+        def _heartbeat_loop() -> None:
+            # Windows WASAPI loopback stops firing callbacks during silence;
+            # emit periodic zero-filled frames so EnergyVAD can detect speech end immediately.
+            while not self._stop_event.wait(self._block_duration):
+                now = time.monotonic()
+                if now - last_audio_time[0] >= self._block_duration:
+                    try:
+                        callback(
+                            RealtimeAudioChunk(
+                                samples=silence_samples.copy(),
+                                sample_rate=_TARGET_SAMPLE_RATE,
+                                timestamp=round(now - start_time, 3),
+                                channel=self._channel,
+                            )
                         )
-                    )
-            except Exception as exc:
-                logger.warning("WASAPI loopback capture loop stopped unexpectedly: %s", exc)
-            finally:
-                try:
-                    stream.stop_stream()
-                    stream.close()
-                except Exception as close_exc:
-                    logger.debug("Error closing WASAPI loopback stream: %s", close_exc)
-                finally:
-                    p.terminate()
-                    self._running = False
+                    except Exception as exc:
+                        logger.debug("WASAPI silence heartbeat callback error: %s", exc)
 
-        self._thread = threading.Thread(target=_loop, daemon=True)
+        self._thread = threading.Thread(target=_heartbeat_loop, daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
         self._stop_event.set()
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=2.0)
+        self._thread = None
+        if self._stream is not None:
+            try:
+                self._stream.stop_stream()
+                self._stream.close()
+            except Exception as close_exc:
+                logger.debug("Error closing WASAPI loopback stream: %s", close_exc)
+            finally:
+                self._stream = None
+        if self._pa is not None:
+            try:
+                self._pa.terminate()
+            except Exception as term_exc:
+                logger.debug("Error terminating PyAudio instance: %s", term_exc)
+            finally:
+                self._pa = None
         self._running = False

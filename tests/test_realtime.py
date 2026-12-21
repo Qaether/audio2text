@@ -159,6 +159,47 @@ def test_capture_factory_os_isolation() -> None:
         create_capture_backend("loopback", platform_name="darwin"),
         MacOSLoopbackCapture,
     )
+
+
+def test_remote_low_volume_loopback_triggers_vad_and_agc() -> None:
+    sr = 16000
+    # Simulate 10% Windows speaker volume: peak=0.002 (RMS ~0.0014)
+    quiet_speech = (0.002 * np.sin(2 * np.pi * 440.0 * np.linspace(0, 0.25, int(sr * 0.25)))).astype(np.float32)
+    silence = np.zeros(int(sr * 0.25), dtype=np.float32)
+
+    received_peaks: list[float] = []
+
+    class _PeakCheckingSTT(_MockStreamingSTT):
+        def transcribe_pcm(self, samples, sample_rate=16000, *, language="auto", prompt=None):
+            received_peaks.append(float(np.max(np.abs(samples))))
+            return super().transcribe_pcm(samples, sample_rate=sample_rate, language=language, prompt=prompt)
+
+    backend = SyntheticCaptureBackend(
+        chunks=[
+            RealtimeAudioChunk(samples=quiet_speech, sample_rate=sr, timestamp=0.0, channel="remote"),
+            RealtimeAudioChunk(samples=quiet_speech, sample_rate=sr, timestamp=0.25, channel="remote"),
+            RealtimeAudioChunk(samples=silence, sample_rate=sr, timestamp=0.5, channel="remote"),
+            RealtimeAudioChunk(samples=silence, sample_rate=sr, timestamp=0.75, channel="remote"),
+        ],
+        channel="remote",
+    )
+    events: list[RealtimeTranscriptEvent] = []
+    streamer = RealtimeTranscriber(
+        backend,
+        _PeakCheckingSTT(),
+        language="ko",
+        vad_min_speech_seconds=0.2,
+        vad_silence_seconds=0.4,
+        on_segment=events.append,
+    )
+    streamer.start()
+    backend.join(timeout=3.0)
+    streamer.stop()
+
+    assert len(events) == 1
+    assert len(received_peaks) == 1
+    # AGC boosted 0.002 peak by 60x -> 0.12 (clearly audible for Whisper/OpenAI STT)
+    assert received_peaks[0] >= 0.10
     assert isinstance(create_capture_backend("both", platform_name="win32"), DualChannelCapture)
 
     with pytest.raises(AudioCaptureError):

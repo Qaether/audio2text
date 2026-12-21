@@ -19,6 +19,24 @@ from audio2text.realtime.models import AudioChannel, RealtimeAudioChunk, Realtim
 from audio2text.realtime.vad import EnergyVAD
 
 logger = logging.getLogger(__name__)
+_REMOTE_LOOPBACK_ENERGY_THRESHOLD = 0.0004
+
+
+def _normalize_utterance_for_stt(
+    samples: np.ndarray,
+    *,
+    target_peak: float = 0.8,
+    max_gain: float = 200.0,
+) -> np.ndarray:
+    """Apply bounded peak normalization (AGC) so low-volume Windows loopback/mic speech is crisp for STT."""
+    if samples.size == 0:
+        return samples
+    arr = np.asarray(samples, dtype=np.float32)
+    peak = float(np.max(np.abs(arr)))
+    if peak <= 1e-4 or peak >= target_peak:
+        return arr
+    gain = min(max_gain, target_peak / peak)
+    return np.clip(arr * gain, -1.0, 1.0).astype(np.float32)
 
 
 class RealtimeTranscriber:
@@ -30,8 +48,8 @@ class RealtimeTranscriber:
         stt_provider: STTProvider,
         *,
         language: str = "auto",
-        vad_energy_threshold: float = 0.015,
-        vad_min_speech_seconds: float = 0.25,
+        vad_energy_threshold: float = 0.0004,
+        vad_min_speech_seconds: float = 0.35,
         vad_silence_seconds: float = 0.45,
         vad_max_utterance_seconds: float = 6.0,
         on_segment: Callable[[RealtimeTranscriptEvent], None] | None = None,
@@ -67,7 +85,14 @@ class RealtimeTranscriber:
     def _get_vad(self, channel: AudioChannel, sample_rate: int) -> EnergyVAD:
         vad = self._vads.get(channel)
         if vad is None or vad.sample_rate != sample_rate:
-            vad = EnergyVAD(sample_rate=sample_rate, **self._vad_params)
+            params = dict(self._vad_params)
+            if channel == "remote":
+                # Digital loopback has a near-zero noise floor, but scales with OS speaker volume.
+                params["energy_threshold"] = min(
+                    params["energy_threshold"],
+                    _REMOTE_LOOPBACK_ENERGY_THRESHOLD,
+                )
+            vad = EnergyVAD(sample_rate=sample_rate, **params)
             self._vads[channel] = vad
         return vad
 
@@ -89,9 +114,10 @@ class RealtimeTranscriber:
         sample_rate: int,
         start_offset: float,
     ) -> None:
+        normalized_samples = _normalize_utterance_for_stt(samples)
         try:
             result = self._stt.transcribe_pcm(
-                samples,
+                normalized_samples,
                 sample_rate=sample_rate,
                 language=self._language,
             )
