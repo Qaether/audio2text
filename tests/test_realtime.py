@@ -230,6 +230,103 @@ def test_vad_pre_roll_and_forced_split_overlap_prevent_dropped_words() -> None:
     emitted2 = vad.flush()
     assert emitted2 is not None
     assert emitted2.size == int(sr * 0.3)
+
+
+def test_openai_realtime_transcriber_with_mock_ws() -> None:
+    import asyncio
+    import json
+    import time
+
+    from audio2text.exceptions import ProviderNotAvailableError
+    from audio2text.realtime.openai_realtime import OpenAIRealtimeTranscriber
+
+    sr = 16000
+    speech = (0.3 * np.sin(2 * np.pi * 440.0 * np.linspace(0, 0.2, int(sr * 0.2)))).astype(np.float32)
+
+    # Missing key raises ProviderNotAvailableError cleanly
+    no_key_rt = OpenAIRealtimeTranscriber(
+        SyntheticCaptureBackend(chunks=[], channel="me"),
+        api_key=None,
+    )
+    with pytest.raises(ProviderNotAvailableError):
+        no_key_rt.start()
+
+    sent_payloads: list[dict] = []
+
+    class _FakeWS:
+        def __init__(self) -> None:
+            self._incoming = [
+                json.dumps({"type": "session.created"}),
+                json.dumps({"type": "session.updated"}),
+                json.dumps({"type": "input_audio_buffer.speech_started"}),
+                json.dumps({
+                    "type": "conversation.item.input_audio_transcription.delta",
+                    "item_id": "item_1",
+                    "delta": "안녕",
+                }),
+                json.dumps({
+                    "type": "conversation.item.input_audio_transcription.completed",
+                    "item_id": "item_1",
+                    "transcript": "안녕하세요 반갑습니다.",
+                }),
+            ]
+            self._idx = 0
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def send(self, msg: str) -> None:
+            sent_payloads.append(json.loads(msg))
+
+        async def recv(self) -> str:
+            val = self._incoming[self._idx]
+            self._idx += 1
+            return val
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self) -> str:
+            if self._idx >= len(self._incoming):
+                await asyncio.sleep(0.15)
+                raise StopAsyncIteration
+            val = self._incoming[self._idx]
+            self._idx += 1
+            return val
+
+    partials: list[tuple[str, str]] = []
+    finals: list[RealtimeTranscriptEvent] = []
+    backend = SyntheticCaptureBackend(
+        chunks=[RealtimeAudioChunk(samples=speech, sample_rate=sr, timestamp=0.0, channel="me")],
+        channel="me",
+        interval_seconds=0.01,
+    )
+    rt = OpenAIRealtimeTranscriber(
+        backend,
+        api_key="sk-test-fake",
+        model="gpt-transcribe",
+        language="ko",
+        vad_eagerness="low",
+        on_partial=lambda ch, txt: partials.append((ch, txt)),
+        on_segment=finals.append,
+        ws_connect=lambda url, **kw: _FakeWS(),
+    )
+    rt.start()
+    time.sleep(0.25)
+    result = rt.stop()
+
+    updates = [p for p in sent_payloads if p.get("type") == "session.update"]
+    assert len(updates) == 1
+    assert updates[0]["session"]["audio"]["input"]["turn_detection"]["eagerness"] == "low"
+    assert updates[0]["session"]["audio"]["input"]["noise_reduction"]["type"] == "far_field"
+    assert partials == [("me", "안녕")]
+    assert len(finals) == 1
+    assert finals[0].segment.text == "안녕하세요 반갑습니다."
+    assert finals[0].provider == "cloud:openai-realtime"
+    assert result.text == "안녕하세요 반갑습니다."
     assert isinstance(create_capture_backend("both", platform_name="win32"), DualChannelCapture)
 
     with pytest.raises(AudioCaptureError):

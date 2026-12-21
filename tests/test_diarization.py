@@ -200,7 +200,7 @@ def test_web_transcribe_api_with_diarization(tmp_path: Path) -> None:
     app = create_app(
         settings_store=store,
         history_store=HistoryStore(storage_dir=tmp_path / "history"),
-        stt_factory=lambda cfg, cb: _MockSTT(),
+        stt_factory=lambda cfg: _MockSTT(),
         diarizer_factory=lambda **kw: AcousticDiarizer(),
     )
 

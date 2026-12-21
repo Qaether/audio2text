@@ -24,24 +24,17 @@ def _normalize_source_language(raw_language: str | None) -> str:
 
 
 def format_translation_context(context: list[tuple[str, str]] | None) -> str:
-    """Format recent (source, translation) pairs into a compact read-only prompt block."""
+    """Format the most recent (source, translation) pair into a compact prompt hint."""
     if not context:
         return ""
-    lines: list[str] = []
-    for src, tr in context[-3:]:
-        s = (src or "").strip()
-        t = (tr or "").strip()
-        if s and t:
-            lines.append(f"- Source: {s}\n  Translation: {t}")
-        elif s:
-            lines.append(f"- Source: {s}")
-    if not lines:
+    src, tr = context[-1]
+    s = (src or "").strip()[-100:]
+    t = (tr or "").strip()[-100:]
+    if not s:
         return ""
-    return (
-        "Previous utterances for continuity only (DO NOT re-translate or repeat them):\n"
-        + "\n".join(lines)
-        + "\n\nTranslate ONLY the following new utterance naturally in context:"
-    )
+    if t:
+        return f"Prior line (context only, do not repeat): {s} => {t}\nTranslate only:"
+    return f"Prior line (context only, do not repeat): {s}\nTranslate only:"
 
 
 class TranslationProvider(ABC):

@@ -15,8 +15,8 @@ from audio2text.audio.loader import discover_audio_files
 from audio2text.config import TranscribeConfig, validate_language_code
 from audio2text.formatters.export import export_transcript
 from audio2text.models import TranscriptResult
+from audio2text.providers import create_stt_provider
 from audio2text.providers.base import STTProvider
-from audio2text.providers.hybrid import create_stt_provider
 
 
 class Transcriber:
@@ -27,13 +27,9 @@ class Transcriber:
         config: TranscribeConfig | None = None,
         *,
         provider: STTProvider | None = None,
-        on_fallback: Callable[[str, Exception | None], None] | None = None,
     ) -> None:
         self.config = config or TranscribeConfig.from_env()
-        self.provider: STTProvider = provider or create_stt_provider(
-            self.config,
-            on_fallback=on_fallback,
-        )
+        self.provider: STTProvider = provider or create_stt_provider(self.config)
 
     def transcribe(
         self,

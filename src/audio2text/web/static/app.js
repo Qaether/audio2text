@@ -27,7 +27,6 @@
   const settingsStatus = document.getElementById("settingsStatus");
   const resetSettingsBtn = document.getElementById("resetSettingsBtn");
   const refreshModelsBtn = document.getElementById("refreshModelsBtn");
-  const ollamaStatusNote = document.getElementById("ollamaStatusNote");
   const openaiModelsNote = document.getElementById("openaiModelsNote");
 
   const CUSTOM_VALUE = "__custom__";
@@ -37,8 +36,6 @@
     { selectId: "setOpenaiStt", customId: "setOpenaiSttCustom" },
     { selectId: "setOpenaiTranslate", customId: "setOpenaiTranslateCustom" },
     { selectId: "setOpenaiSummary", customId: "setOpenaiSummaryCustom" },
-    { selectId: "setLocalStt", customId: "setLocalSttCustom" },
-    { selectId: "setOllamaModel", customId: "setOllamaModelCustom" },
     { selectId: "setSourceLang", customId: "setSourceLangCustom" },
     { selectId: "setTargetLang", customId: "setTargetLangCustom" },
     { selectId: "liveSourceLang", customId: "liveSourceLangCustom" },
@@ -173,6 +170,38 @@
 
     container.appendChild(item);
     container.scrollTop = container.scrollHeight;
+  }
+
+  function clearPartialCaption() {
+    const existing = captionFeed.querySelector(".partial-caption");
+    if (existing) existing.remove();
+  }
+
+  function updatePartialCaption(data) {
+    if (!data || !data.text) return;
+    const empty = captionFeed.querySelector(".empty-hint");
+    if (empty) empty.remove();
+
+    let item = captionFeed.querySelector(".partial-caption");
+    if (!item) {
+      item = document.createElement("div");
+      item.className = "caption-item partial-caption";
+      const meta = document.createElement("div");
+      meta.className = "caption-meta";
+      const badge = document.createElement("span");
+      badge.className = "live-streaming-badge";
+      badge.textContent = "Listening...";
+      meta.appendChild(badge);
+      const body = document.createElement("div");
+      body.className = "original-text";
+      body.dataset.role = "partial-text";
+      item.appendChild(meta);
+      item.appendChild(body);
+      captionFeed.appendChild(item);
+    }
+    const body = item.querySelector('[data-role="partial-text"]');
+    if (body) body.textContent = data.text;
+    captionFeed.scrollTop = captionFeed.scrollHeight;
   }
 
   function applyIncrementalTranslation(data) {
@@ -332,10 +361,7 @@
 
   function renderModelBadge(settings) {
     if (!settings) return;
-    const stt = settings.mode === "local" ? settings.local_stt_model : settings.openai_stt_model;
-    const tr = settings.mode === "local" ? settings.ollama_model : settings.openai_translate_model;
-    const sum = settings.mode === "local" ? settings.ollama_model : settings.openai_summary_model;
-    const label = `Models: STT ${stt} · Translate ${tr} · Notes ${sum} · Target ${settings.target_language}`;
+    const label = `Models: STT ${settings.openai_stt_model} · Translate ${settings.openai_translate_model} · Notes ${settings.openai_summary_model} · Target ${settings.target_language}`;
     modelSummaryBadge.dataset.tooltip = label;
     modelSummaryBadge.setAttribute("aria-label", label);
   }
@@ -375,13 +401,6 @@
       { label: "Recommended Meeting Notes LLMs", items: p.openai_summary_recommended || p.openai_summary || [] },
       { label: "Your OpenAI Account Models", items: p.openai_chat_live || [] },
     ], formatModelLabel);
-    populateGroupedSelect("setLocalStt", "setLocalSttCustom", settings.local_stt_model, [
-      { label: "Local faster-whisper Models", items: p.local_stt || [] },
-    ], formatModelLabel);
-    populateGroupedSelect("setOllamaModel", "setOllamaModelCustom", settings.ollama_model, [
-      { label: "Installed Local Ollama Models", items: p.ollama_installed || [] },
-      { label: "Recommended Ollama Models", items: p.ollama || [] },
-    ], formatModelLabel);
 
     populateGroupedSelect("setSourceLang", "setSourceLangCustom", settings.source_language, [
       { label: "", items: sourceLangs },
@@ -390,9 +409,6 @@
       { label: "", items: targetLangs },
     ], formatLang);
 
-    document.getElementById("setOllamaUrl").value = settings.ollama_base_url;
-    document.getElementById("setMode").value = settings.mode;
-    document.getElementById("setPrefer").value = settings.prefer;
     document.getElementById("setVadSilence").value = settings.vad_silence_seconds;
     document.getElementById("setVadMaxUtterance").value = settings.vad_max_utterance_seconds;
 
@@ -403,13 +419,7 @@
         ? `(${liveChatCount + liveSttCount} account models loaded)`
         : "(using built-in presets)";
 
-    const installed = Array.isArray(p.ollama_installed) ? p.ollama_installed : [];
-    ollamaStatusNote.textContent = installed.length
-      ? `(${installed.length} installed)`
-      : "(Ollama not detected)";
-
     if (syncTabDefaults) {
-      document.getElementById("liveMode").value = settings.mode;
       populateGroupedSelect("liveSourceLang", "liveSourceLangCustom", settings.source_language, [
         { label: "", items: sourceLangs },
       ], formatLang);
@@ -417,7 +427,6 @@
         { label: "", items: targetLangs },
       ], formatLang);
 
-      document.getElementById("fileMode").value = settings.mode;
       populateGroupedSelect("fileSourceLang", "fileSourceLangCustom", settings.source_language, [
         { label: "", items: sourceLangs },
       ], formatLang);
@@ -547,7 +556,7 @@
       const res = await fetch("/api/health");
       const data = await res.json();
       healthDot.classList.add("ok");
-      const apiState = data.openai_configured ? "OpenAI + Local Ready" : "Offline Local Mode";
+      const apiState = data.openai_configured ? "OpenAI Ready" : "OPENAI_API_KEY Missing";
       const label = `Connected (${data.platform} · ${apiState})`;
       envStatusTooltip.dataset.tooltip = label;
       envStatusTooltip.setAttribute("aria-label", label);
@@ -577,7 +586,10 @@
         if (msg.data.memo && msg.data.memo.markdown) {
           setLiveMemo(msg.data.memo.markdown);
         }
+      } else if (msg.type === "partial" && msg.data) {
+        updatePartialCaption(msg.data);
       } else if (msg.type === "segment" && msg.data) {
+        clearPartialCaption();
         appendCaption(captionFeed, msg.data);
       } else if (msg.type === "translation" && msg.data) {
         applyIncrementalTranslation(msg.data);
@@ -586,6 +598,7 @@
       } else if (msg.type === "status" && msg.data) {
         updateMeetingUI(Boolean(msg.data.active));
       } else if (msg.type === "stopped" && msg.data) {
+        clearPartialCaption();
         updateMeetingUI(false);
         if (msg.data.memo && msg.data.memo.markdown) {
           setLiveMemo(msg.data.memo.markdown);
@@ -638,7 +651,7 @@
         body: JSON.stringify({
           title: document.getElementById("liveTitle").value,
           source: document.getElementById("liveSource").value,
-          mode: document.getElementById("liveMode").value,
+          vad_eagerness: document.getElementById("liveEagerness").value,
           language: readSelectValue("liveSourceLang", "liveSourceLangCustom") || "auto",
           target_language: readSelectValue("liveTargetLang", "liveTargetLangCustom") || "ko",
           enable_translation: document.getElementById("liveTranslate").checked,
@@ -717,7 +730,6 @@
     lastFileStem = file.name.replace(/\.[^.]+$/, "") || "transcript";
     const formData = new FormData();
     formData.append("file", file);
-    formData.append("mode", document.getElementById("fileMode").value);
     formData.append("language", readSelectValue("fileSourceLang", "fileSourceLangCustom") || "auto");
     formData.append("target_language", readSelectValue("fileTargetLang", "fileTargetLangCustom") || "ko");
     formData.append("translate", String(document.getElementById("fileTranslate").checked));
@@ -803,11 +815,6 @@
         openai_stt_model: readSelectValue("setOpenaiStt", "setOpenaiSttCustom"),
         openai_translate_model: readSelectValue("setOpenaiTranslate", "setOpenaiTranslateCustom"),
         openai_summary_model: readSelectValue("setOpenaiSummary", "setOpenaiSummaryCustom"),
-        local_stt_model: readSelectValue("setLocalStt", "setLocalSttCustom"),
-        ollama_base_url: document.getElementById("setOllamaUrl").value.trim(),
-        ollama_model: readSelectValue("setOllamaModel", "setOllamaModelCustom"),
-        mode: document.getElementById("setMode").value,
-        prefer: document.getElementById("setPrefer").value,
         source_language: readSelectValue("setSourceLang", "setSourceLangCustom"),
         target_language: readSelectValue("setTargetLang", "setTargetLangCustom"),
         vad_silence_seconds: parseFloat(document.getElementById("setVadSilence").value),
@@ -1074,7 +1081,7 @@
   });
 
   refreshModelsBtn.addEventListener("click", async () => {
-    settingsStatus.textContent = "Refreshing OpenAI / Ollama models...";
+    settingsStatus.textContent = "Refreshing OpenAI models...";
     await loadSettings(false, true, true);
   });
 

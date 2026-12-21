@@ -112,7 +112,10 @@ class OpenAITranslator(TranslationProvider):
         source_hint = "auto-detected source language" if source == "auto" else f"ISO language '{source}'"
         system_prompt = (
             "You are a precise real-time meeting interpreter. "
-            f"Translate the user's utterance from {source_hint} into ISO 639-1 language '{target}'. "
+            f"The input comes from live speech recognition (ASR) in {source_hint} and may contain "
+            "phonetic misrecognitions, homophone typos, or broken spacing. "
+            "Using any prior context provided, silently correct obvious ASR mistakes in your understanding, "
+            f"then translate ONLY the new utterance naturally into ISO 639-1 language '{target}'. "
             "Output ONLY the translated text without explanations, quotes, or prefixes. "
             "Preserve technical terms, numbers, and names accurately."
         )

@@ -52,8 +52,8 @@ class RealtimeTranscriber:
         vad_min_speech_seconds: float = 0.20,
         vad_silence_seconds: float = 0.45,
         vad_max_utterance_seconds: float = 6.0,
-        vad_pre_roll_seconds: float = 0.30,
-        vad_overlap_seconds: float = 0.40,
+        vad_pre_roll_seconds: float = 0.20,
+        vad_overlap_seconds: float = 0.15,
         on_segment: Callable[[RealtimeTranscriptEvent], None] | None = None,
         on_error: Callable[[Exception], None] | None = None,
     ) -> None:
@@ -138,7 +138,7 @@ class RealtimeTranscriber:
             return
 
         if result.text:
-            self._last_prompt_by_channel[channel] = result.text[-120:].strip()
+            self._last_prompt_by_channel[channel] = result.text[-40:].strip()
 
         if result.language and result.language != "unknown":
             self._detected_language = result.language

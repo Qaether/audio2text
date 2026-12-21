@@ -40,7 +40,6 @@ def test_settings_store_load_update_and_reset(
         {
             "openai_translate_model": "gpt-5.4-mini",
             "openai_summary_model": "gpt-5.4",
-            "local_stt_model": "large-v3-turbo",
             "vad_silence_seconds": 0.35,
             "vad_max_utterance_seconds": 5.0,
         }
@@ -48,7 +47,6 @@ def test_settings_store_load_update_and_reset(
     assert store.path.is_file()
     assert updated.openai_translate_model == "gpt-5.4-mini"
     assert updated.openai_summary_model == "gpt-5.4"
-    assert updated.local_stt_model == "large-v3-turbo"
     assert store.load().openai_summary_model == "gpt-5.4"
 
     # API 키 등 민감 정보는 설정 JSON에 절대 저장되지 않아야 함
@@ -65,18 +63,15 @@ def test_app_settings_validation_and_presets() -> None:
     with pytest.raises(ConfigError):
         AppSettings(openai_stt_model="   ")
     with pytest.raises(ConfigError):
-        AppSettings(ollama_base_url="ftp://invalid")
-    with pytest.raises(ConfigError):
         AppSettings(vad_silence_seconds=0.05)
     with pytest.raises(ConfigError):
         AppSettings(vad_max_utterance_seconds=60.0)
 
-    presets = get_model_presets(ollama_base_url=None)
+    presets = get_model_presets()
     assert "gpt-transcribe" in presets["openai_stt"]
     assert "gpt-6-luna" in presets["openai_translate"]
     assert "gpt-6.1-terra" in presets["openai_summary"]
     assert len(presets["openai_translate"]) >= 10
-    assert "small" in presets["local_stt"]
     assert presets["target_languages"] == ["ko", "en", "zh", "ja", "fr", "es", "de"]
     for lang in ("ko", "en", "zh", "ja", "fr", "es", "de"):
         assert AppSettings(target_language=lang).target_language == lang

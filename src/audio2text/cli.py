@@ -18,33 +18,16 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the CLI argument parser."""
     parser = argparse.ArgumentParser(
         prog="audio2text",
-        description="Hybrid (local faster-whisper + OpenAI) audio-to-text transcription CLI",
+        description="OpenAI audio-to-text transcription CLI",
     )
     parser.add_argument(
         "target",
         help="Path to an audio/video file or a directory of audio files",
     )
     parser.add_argument(
-        "--mode",
-        choices=("auto", "local", "openai"),
-        default=None,
-        help="STT execution mode (default: environment setting or auto)",
-    )
-    parser.add_argument(
-        "--prefer",
-        choices=("openai", "local"),
-        default=None,
-        help="Preferred provider in auto hybrid mode",
-    )
-    parser.add_argument(
         "--lang",
         default=None,
         help="Input language ISO 639-1 code (en, ko, zh, ja, fr, es, de, etc.) or auto",
-    )
-    parser.add_argument(
-        "--local-model",
-        default=None,
-        help="Local faster-whisper model name (e.g., tiny, base, small, medium, large-v3-turbo)",
     )
     parser.add_argument(
         "--openai-model",
@@ -104,16 +87,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         config = TranscribeConfig.from_env(
             env_dir=args.env_dir,
-            mode=args.mode,
-            prefer=args.prefer,
             language=args.lang,
-            local_model=args.local_model,
             openai_model=args.openai_model,
         )
-        transcriber = Transcriber(
-            config,
-            on_fallback=lambda reason, _: print(f"[Notice] Fallback triggered: {reason}", file=sys.stderr),
-        )
+        transcriber = Transcriber(config)
 
         target_path = Path(args.target)
         if target_path.is_dir():

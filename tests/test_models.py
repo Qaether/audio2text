@@ -45,40 +45,39 @@ def test_validate_language_code_rejects_invalid_values() -> None:
 
 def test_config_from_env_precedence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / ".env").write_text(
-        "AUDIO2TEXT_MODE=local\nAUDIO2TEXT_LANGUAGE=ja\nOPENAI_API_KEY=from_env\n",
+        "AUDIO2TEXT_LANGUAGE=ja\nAUDIO2TEXT_OPENAI_MODEL=whisper-1\nOPENAI_API_KEY=from_env\n",
         encoding="utf-8",
     )
     (tmp_path / ".env.local").write_text(
-        "AUDIO2TEXT_MODE=auto\nOPENAI_API_KEY=from_env_local\n",
+        "AUDIO2TEXT_OPENAI_MODEL=gpt-transcribe\nOPENAI_API_KEY=from_env_local\n",
         encoding="utf-8",
     )
-    monkeypatch.delenv("AUDIO2TEXT_MODE", raising=False)
+    monkeypatch.delenv("AUDIO2TEXT_OPENAI_MODEL", raising=False)
     monkeypatch.delenv("AUDIO2TEXT_LANGUAGE", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
     env = load_env_values(tmp_path)
-    assert env["AUDIO2TEXT_MODE"] == "auto"
+    assert env["AUDIO2TEXT_OPENAI_MODEL"] == "gpt-transcribe"
     assert env["AUDIO2TEXT_LANGUAGE"] == "ja"
     assert env["OPENAI_API_KEY"] == "from_env_local"
 
     config = TranscribeConfig.from_env(tmp_path)
-    assert config.mode == "auto"
+    assert config.openai_model == "gpt-transcribe"
     assert config.language == "ja"
     assert config.openai_api_key == "from_env_local"
-    # API 키는 repr에 노출되지 않아야 함
     assert "from_env_local" not in repr(config)
 
-    # 시스템 환경변수가 .env.local보다 우선해야 함
-    monkeypatch.setenv("AUDIO2TEXT_MODE", "openai")
+    # OS environment variables must take precedence over .env.local
+    monkeypatch.setenv("AUDIO2TEXT_OPENAI_MODEL", "gpt-live-transcribe")
     config_env_override = TranscribeConfig.from_env(tmp_path)
-    assert config_env_override.mode == "openai"
+    assert config_env_override.openai_model == "gpt-live-transcribe"
 
 
 def test_config_validation_errors() -> None:
     with pytest.raises(ConfigError):
-        TranscribeConfig(mode="invalid")  # type: ignore[arg-type]
+        TranscribeConfig(openai_model="   ")
     with pytest.raises(ConfigError):
-        TranscribeConfig(beam_size=0)
+        TranscribeConfig(chunk_duration_seconds=0)
     with pytest.raises(ConfigError):
         TranscribeConfig(openai_timeout=-1)
 

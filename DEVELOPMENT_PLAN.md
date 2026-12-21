@@ -9,7 +9,7 @@
 | Area | Decision |
 | :--- | :--- |
 | **Core Principle** | Every feature (`audio`, `providers`, `formatters`, `realtime`, `translator`, `summarizer`, `settings_store`, `web`, `desktop`, future `diarization`) is built as an independent, detachable module |
-| **Hybrid Execution** | Local offline engines (`faster-whisper`, `Ollama`, deterministic extractive fallback) + Cloud (`OpenAI API`) behind unified interfaces with automatic offline fallback |
+| **AI Execution** | Streamlined **OpenAI-native** stack: OpenAI Realtime Transcription WebSocket (`gpt-transcribe` + `semantic_vad` + `far_field` noise reduction), `gpt-6-luna` translation, and `gpt-6.1-terra` meeting notes (lightweight install with zero local GPU requirements) |
 | **Multilingual Support** | Target language presets: **Korean (`ko`), English (`en`), Chinese (`zh`), Japanese (`ja`), French (`fr`), Spanish (`es`), German (`de`)** + any ISO 639-1 code via custom input; selectable in Settings and per-session controls |
 | **Speaker Diarization** | `TranscriptSegment.speaker` reserved from Phase 1; Phase 2 tags `me` / `remote` via dual-channel capture; multi-speaker diarization deferred to Phase 4 plugin module |
 | **UI & OS Strategy** | Python core + offline-capable FastAPI/WebSocket local Web UI (Windows & macOS) wrapped via `pywebview` for native always-on-top mini caption windows |
@@ -102,11 +102,11 @@ audio2text/
 │       ├── models.py               # Shared data contracts (AudioInfo, Segment, Result)
 │       ├── exceptions.py           # Domain exception hierarchy
 │       ├── audio/                  # PyAV loader & silence-aware chunker
-│       ├── providers/              # base, local_whisper, openai_api, hybrid
+│       ├── providers/              # base, openai_api (OpenAIProvider + factory)
 │       ├── formatters/             # TXT, SRT, VTT, JSON exporters
-│       ├── realtime/               # VAD, Windows WASAPI, macOS virtual audio, streamer
-│       ├── translator/             # OpenAI, Ollama, hybrid translator
-│       ├── summarizer/             # OpenAI, Ollama, offline extractive, hybrid summarizer
+│       ├── realtime/               # OpenAI Realtime WS, EnergyVAD, Windows WASAPI, macOS capture
+│       ├── translator/             # OpenAI sliding-context translator
+│       ├── summarizer/             # OpenAI structured Markdown meeting notes summarizer
 │       ├── diarization/            # Acoustic & optional pyannote multi-speaker diarization plugin
 │       ├── history/                # Standalone local JSON meeting archive & speaker rename store
 │       ├── web/                    # FastAPI + WebSocket server & zero-CDN static UI

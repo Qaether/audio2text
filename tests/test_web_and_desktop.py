@@ -18,10 +18,44 @@ from audio2text.providers.base import STTProvider
 from audio2text.realtime.base import SyntheticCaptureBackend
 from audio2text.realtime.models import RealtimeAudioChunk
 from audio2text.settings_store import SettingsStore
-from audio2text.summarizer.local_summarizer import ExtractiveOfflineSummarizer
+from audio2text.summarizer.base import SummarizerProvider
+from audio2text.summarizer.models import ActionItem, MeetingMemo
 from audio2text.translator.base import TranslationProvider
 from audio2text.translator.models import TranslationResult
 from audio2text.web.server import create_app
+
+
+class _FakeSummarizer(SummarizerProvider):
+    @property
+    def name(self) -> str:
+        return "mock:summarizer"
+
+    @property
+    def model_name(self) -> str:
+        return "mock-sum"
+
+    def is_available(self) -> bool:
+        return True
+
+    def summarize(
+        self,
+        transcript: TranscriptResult,
+        *,
+        target_language: str = "ko",
+        title: str | None = None,
+        translated_segments: Any = None,
+    ) -> MeetingMemo:
+        del translated_segments
+        return MeetingMemo(
+            title=title or "Meeting Notes",
+            summary="Mock meeting summary.",
+            key_points=["Key point 1"],
+            decisions=["Launch next Friday"],
+            action_items=[ActionItem(task="Prepare report", owner="me", due="Friday")],
+            language=target_language,
+            provider=self.name,
+            model=self.model_name,
+        )
 
 
 class _FakeSTT(STTProvider):
@@ -144,9 +178,9 @@ def _build_test_app(tmp_path: Path | None = None) -> Any:
     return create_app(
         settings_store=store,
         history_store=hist,
-        stt_factory=lambda cfg, cb: _FakeSTT(),
+        stt_factory=lambda cfg: _FakeSTT(),
         translator_factory=lambda **kwargs: _FakeTranslator(),
-        summarizer_factory=lambda **kwargs: ExtractiveOfflineSummarizer(),
+        summarizer_factory=lambda **kwargs: _FakeSummarizer(),
         capture_factory=_capture_factory,
     )
 
@@ -358,7 +392,7 @@ def test_upload_size_limit_returns_413(tmp_path: Path) -> None:
     store = SettingsStore(storage_path=tmp_path / "settings.json", env_dir=tmp_path)
     app = create_app(
         settings_store=store,
-        stt_factory=lambda cfg, cb: _FakeSTT(),
+        stt_factory=lambda cfg: _FakeSTT(),
         max_upload_bytes=128,
     )
     with TestClient(app) as client:
@@ -412,9 +446,9 @@ def test_session_cleanup_on_streamer_stop_failure_and_concurrent_start(tmp_path:
     mgr = MeetingSessionManager(
         env_dir=tmp_path,
         settings_store=store,
-        stt_factory=lambda cfg, cb: _FakeSTT(),
+        stt_factory=lambda cfg: _FakeSTT(),
         translator_factory=lambda **kwargs: _FakeTranslator(),
-        summarizer_factory=lambda **kwargs: ExtractiveOfflineSummarizer(),
+        summarizer_factory=lambda **kwargs: _FakeSummarizer(),
     )
 
     # Simulate an active session whose streamer.stop() raises
@@ -429,21 +463,9 @@ def test_session_cleanup_on_streamer_stop_failure_and_concurrent_start(tmp_path:
     mgr._starting = True
     try:
         with pytest.raises(Audio2TextError, match="already active"):
-            mgr.start_meeting(source="mic", mode="local")
+            mgr.start_meeting(source="mic")
     finally:
         mgr._starting = False
-
-
-def test_local_whisper_provider_reused_across_requests(tmp_path: Path) -> None:
-    from audio2text.config import TranscribeConfig
-
-    store = SettingsStore(storage_path=tmp_path / "settings.json", env_dir=tmp_path)
-    app = create_app(settings_store=store)
-    factory = app.state.session_manager._stt_factory
-    cfg = TranscribeConfig(mode="local", local_model="tiny")
-    p1 = factory(cfg, None)
-    p2 = factory(cfg, None)
-    assert p1 is p2
 
 
 def test_web_cli_handles_uvicorn_system_exit(monkeypatch: Any, capsys: Any) -> None:
@@ -458,29 +480,6 @@ def test_web_cli_handles_uvicorn_system_exit(monkeypatch: Any, capsys: Any) -> N
     code = web_cli.main(["--port", "8765"])
     assert code == 1
     assert "[Error]" in capsys.readouterr().err
-
-
-def test_hybrid_summarizer_swallows_callback_errors() -> None:
-    from audio2text.summarizer.hybrid import HybridSummarizerProvider
-    from audio2text.summarizer.openai_summarizer import OpenAISummarizer
-
-    def _broken_cb(reason: str, exc: Exception | None) -> None:
-        raise RuntimeError("callback boom")
-
-    hybrid = HybridSummarizerProvider(
-        [OpenAISummarizer(api_key=None), ExtractiveOfflineSummarizer()],
-        on_fallback=_broken_cb,
-    )
-    transcript = TranscriptResult(
-        text="We decided to ship on Monday.",
-        segments=[TranscriptSegment(start=0.0, end=2.0, text="We decided to ship on Monday.", language="en")],
-        language="en",
-        duration=2.0,
-        provider="mock",
-        model="mock",
-    )
-    memo = hybrid.summarize(transcript, target_language="ko")
-    assert "Meeting Notes" in memo.title
 
 
 def test_session_forced_split_triggers_sliding_context_and_refine(tmp_path: Path) -> None:

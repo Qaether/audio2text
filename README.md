@@ -1,6 +1,6 @@
 # audio2text
 
-A fully modular, hybrid (**Local `faster-whisper` + OpenAI API**) Python system for audio transcription, real-time meeting translation, and automated Markdown meeting notes — supporting both **Windows** and **macOS**, online and offline.
+A fully modular, lightweight **OpenAI-powered** Python system for audio transcription, real-time meeting translation, multi-speaker diarization, local meeting history, and automated Markdown meeting notes — supporting both **Windows** and **macOS**.
 
 - Roadmap & Design: [DEVELOPMENT_PLAN.md](./DEVELOPMENT_PLAN.md)
 - Architecture Principles: [ARCHITECTURE.md](./ARCHITECTURE.md)
@@ -14,13 +14,15 @@ A fully modular, hybrid (**Local `faster-whisper` + OpenAI API**) Python system 
   - Supports `mp3`, `wav`, `m4a`, `flac`, `ogg`, `webm`, `mp4`, etc. via `PyAV` (no separate system `ffmpeg` installation required).
   - Automatic silence-aware chunking for long recordings and OpenAI's 25 MB upload limit.
   - Exports to `TXT`, `SRT`, `VTT`, and `JSON` (single file or batch folder).
-- **Phase 2 — Real-Time Capture, Translation & Meeting Notes:**
-  - OS-isolated live audio capture (Windows WASAPI Loopback + mic, macOS mic + virtual audio such as BlackHole) with `me` / `remote` channel tagging and RMS VAD.
-  - Hybrid translation (`OpenAI` + local `Ollama` fallback) and hybrid meeting memo generation (`OpenAI` + local `Ollama` + deterministic offline extractive fallback).
+- **Phase 2 — Real-Time Capture, Streaming Translation & Meeting Notes:**
+  - OS-isolated live audio capture (Windows WASAPI Loopback + mic, macOS mic + virtual audio such as BlackHole) with **OpenAI Realtime Transcription WebSocket** (`semantic_vad`, `far_field` noise reduction, live partial captions).
+  - Sliding-context translation (`gpt-6-luna`) and structured Markdown meeting notes (`gpt-6.1-terra`).
 - **Phase 3 — Local Web UI, Settings & Desktop App:**
-  - 100% offline-capable local FastAPI + WebSocket Web UI with icon-first top navigation, screen reset, and live model discovery (`GET /v1/models`).
+  - Local FastAPI + WebSocket Web UI with icon-first top navigation, screen reset, and live OpenAI model discovery (`GET /v1/models`).
   - Lightweight `pywebview` desktop app wrapper with `--always-on-top` and `--overlay` mini caption bar mode.
-- **Modular by Design:** Every component (`audio`, `providers`, `formatters`, `realtime`, `translator`, `summarizer`, `settings_store`, `web`, `desktop`) can be imported and reused independently.
+- **Phase 4 & 5 — Multi-Speaker Diarization & Local History Archive:**
+  - Standalone `diarization/` plugin (`AcousticDiarizer` + optional `pyannote.audio`) and `history/` local JSON archive with search, inline speaker renaming, and re-export.
+- **Modular by Design:** Every component (`audio`, `providers`, `formatters`, `realtime`, `translator`, `summarizer`, `diarization`, `history`, `settings_store`, `web`, `desktop`) can be imported and reused independently.
 
 ---
 
@@ -86,7 +88,6 @@ OPENAI_API_KEY=sk-...
   3. `.env`
 - **Security:** `.env.local`, `.env`, and `.audio2text_settings.json` are excluded in `.gitignore`. Your API key is never committed to Git, never saved into UI settings files, and never exposed to the browser.
 - **Default Target Languages:** Korean (`ko`), English (`en`), Chinese (`zh`), Japanese (`ja`), French (`fr`), Spanish (`es`), and German (`de`) are built into the Settings and session dropdowns — plus `Custom...` accepts any ISO 639-1 language code.
-- **Offline Usage:** You can use `audio2text` without an OpenAI API key — in `auto` or `local` mode it automatically runs offline using local `faster-whisper` (and local `Ollama` / built-in extractive summarizer).
 
 ### Default OpenAI Models
 
@@ -96,7 +97,7 @@ OPENAI_API_KEY=sk-...
 | Translation LLM | `gpt-6-luna` | `AUDIO2TEXT_OPENAI_TRANSLATE_MODEL` |
 | Meeting Notes LLM | `gpt-6.1-terra` | `AUDIO2TEXT_OPENAI_SUMMARY_MODEL` |
 
-You can switch models (including any model available on your OpenAI account or local Ollama server) at any time from the **Settings** tab in the Web UI without restarting the server.
+You can switch models (including any model available on your OpenAI account) at any time from the **Settings** tab in the Web UI without restarting the server.
 
 ---
 

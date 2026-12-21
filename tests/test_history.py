@@ -142,7 +142,7 @@ def test_web_history_autosave_rename_and_delete_flow(tmp_path: Path) -> None:
     app = create_app(
         settings_store=SettingsStore(storage_path=tmp_path / "settings.json", env_dir=tmp_path),
         history_store=HistoryStore(storage_dir=tmp_path / "history"),
-        stt_factory=lambda cfg, cb: _MockSTT(),
+        stt_factory=lambda cfg: _MockSTT(),
         diarizer_factory=lambda **kw: AcousticDiarizer(),
     )
 

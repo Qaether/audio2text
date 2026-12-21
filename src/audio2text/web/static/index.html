@@ -84,11 +84,11 @@
             </select>
           </label>
           <label>
-            Engine Mode
-            <select id="liveMode">
-              <option value="auto">Hybrid Auto (Cloud + Offline Fallback)</option>
-              <option value="local">Offline Local Only (faster-whisper)</option>
-              <option value="openai">Cloud Only (OpenAI)</option>
+            Meeting Style
+            <select id="liveEagerness">
+              <option value="auto">Balanced (General Meeting)</option>
+              <option value="high">Conversation (Fast Q&amp;A)</option>
+              <option value="low">Lecture / Video (Full Sentences)</option>
             </select>
           </label>
           <label>
@@ -147,14 +147,6 @@
           <label class="full-span">
             Select Audio / Video File (mp3, wav, m4a, flac, ogg, webm, mp4)
             <input type="file" id="audioFileInput" accept="audio/*,video/*,.m4a,.flac,.ogg,.webm,.mp3,.wav,.mp4" required />
-          </label>
-          <label>
-            Engine Mode
-            <select id="fileMode">
-              <option value="auto">Hybrid Auto</option>
-              <option value="local">Offline Local (faster-whisper)</option>
-              <option value="openai">Cloud (OpenAI)</option>
-            </select>
           </label>
           <label>
             Source Language
@@ -230,7 +222,7 @@
         <div class="card-header">
           <h2>AI Models &amp; Runtime Settings</h2>
           <div class="mini-actions">
-            <button type="button" class="ghost-btn" id="refreshModelsBtn">↻ Refresh OpenAI / Ollama Models</button>
+            <button type="button" class="ghost-btn" id="refreshModelsBtn">↻ Refresh OpenAI Models</button>
             <button type="button" class="ghost-btn" id="resetSettingsBtn">Restore Defaults</button>
           </div>
         </div>
@@ -259,41 +251,8 @@
           </label>
         </div>
 
-        <h3 class="section-title">Local Offline Models (faster-whisper / Ollama)</h3>
+        <h3 class="section-title">Languages &amp; Real-Time VAD Responsiveness</h3>
         <div class="grid-form">
-          <label>
-            Local STT (faster-whisper) Model
-            <select id="setLocalStt"></select>
-            <input type="text" id="setLocalSttCustom" class="custom-model-input hidden" placeholder="Custom model (e.g. large-v3-turbo)" />
-          </label>
-          <label>
-            Local Ollama Server URL
-            <input type="text" id="setOllamaUrl" placeholder="http://127.0.0.1:11434" required />
-          </label>
-          <label>
-            Local Ollama LLM Model <span class="inline-note" id="ollamaStatusNote"></span>
-            <select id="setOllamaModel"></select>
-            <input type="text" id="setOllamaModelCustom" class="custom-model-input hidden" placeholder="Custom model (e.g. qwen2.5:7b)" />
-          </label>
-        </div>
-
-        <h3 class="section-title">Languages, Defaults &amp; Real-Time VAD Responsiveness</h3>
-        <div class="grid-form">
-          <label>
-            Default Engine Mode
-            <select id="setMode">
-              <option value="auto">Hybrid Auto</option>
-              <option value="local">Offline Local Only</option>
-              <option value="openai">Cloud Only</option>
-            </select>
-          </label>
-          <label>
-            Hybrid Preferred Engine
-            <select id="setPrefer">
-              <option value="openai">Prefer OpenAI (Offline Local Fallback)</option>
-              <option value="local">Prefer Local (Cloud Fallback)</option>
-            </select>
-          </label>
           <label>
             Default Source Language
             <select id="setSourceLang"></select>

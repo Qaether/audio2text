@@ -19,25 +19,44 @@ from audio2text.exceptions import (
     AudioCaptureError,
     OfflineFallbackError,
     ProviderError,
+    ProviderNotAvailableError,
     SummarizationError,
     TranslationError,
 )
 from audio2text.models import TranscriptResult, TranscriptSegment
+from audio2text.providers import create_stt_provider
 from audio2text.providers.base import STTProvider
-from audio2text.providers.hybrid import create_stt_provider
 from audio2text.realtime.base import AudioCaptureBackend
 from audio2text.realtime.factory import CaptureSource, create_capture_backend
-from audio2text.realtime.models import RealtimeTranscriptEvent
+from audio2text.realtime.models import AudioChannel, RealtimeTranscriptEvent
+from audio2text.realtime.openai_realtime import OpenAIRealtimeTranscriber
 from audio2text.realtime.stream import RealtimeTranscriber
 from audio2text.settings_store import AppSettings, SettingsStore
-from audio2text.summarizer.base import SummarizerProvider
-from audio2text.summarizer.hybrid import create_summarizer
+from audio2text.summarizer import SummarizerProvider, create_summarizer
 from audio2text.summarizer.models import MeetingMemo
-from audio2text.translator.base import TranslationProvider
-from audio2text.translator.hybrid import create_translator
+from audio2text.translator import TranslationProvider, create_translator
 from audio2text.translator.models import TranslatedSegment
 
 logger = logging.getLogger(__name__)
+
+
+def _dedupe_join(parts: list[str]) -> str:
+    """Join adjacent transcript fragments while stripping 1-2 duplicated overlap words at boundaries."""
+    result_words: list[str] = []
+    for raw in parts:
+        words = raw.strip().split()
+        if not words:
+            continue
+        if result_words:
+            max_k = min(3, len(result_words), len(words))
+            overlap = 0
+            for k in range(max_k, 0, -1):
+                if result_words[-k:] == words[:k]:
+                    overlap = k
+                    break
+            words = words[overlap:]
+        result_words.extend(words)
+    return " ".join(result_words).strip()
 
 
 class MeetingSessionManager:
@@ -48,24 +67,22 @@ class MeetingSessionManager:
         *,
         env_dir: str | None = None,
         settings_store: SettingsStore | None = None,
-        stt_factory: Callable[[TranscribeConfig, Callable[[str, Exception | None], None] | None], STTProvider]
-        | None = None,
+        stt_factory: Callable[[TranscribeConfig], STTProvider] | None = None,
         translator_factory: Callable[..., TranslationProvider] | None = None,
         summarizer_factory: Callable[..., SummarizerProvider] | None = None,
         capture_factory: Callable[..., AudioCaptureBackend] | None = None,
     ) -> None:
         self._env_dir = env_dir
         self._settings_store = settings_store or SettingsStore(env_dir=env_dir)
-        self._stt_factory = stt_factory or (
-            lambda cfg, cb: create_stt_provider(cfg, on_fallback=cb)
-        )
+        self._custom_stt_factory = stt_factory is not None
+        self._stt_factory = stt_factory or create_stt_provider
         self._translator_factory = translator_factory or create_translator
         self._summarizer_factory = summarizer_factory or create_summarizer
         self._capture_factory = capture_factory or create_capture_backend
 
         self._lock = threading.Lock()
         self._starting: bool = False
-        self._streamer: RealtimeTranscriber | None = None
+        self._streamer: RealtimeTranscriber | OpenAIRealtimeTranscriber | None = None
         self._translator: TranslationProvider | None = None
         self._summarizer: SummarizerProvider | None = None
         self._translation_executor: ThreadPoolExecutor | None = None
@@ -188,70 +205,93 @@ class MeetingSessionManager:
             }
         )
 
-        # Pass 2: Re-translate and merge forced-split fragments into one coherent sentence
+        # Pass 2: Run forced-split refinement asynchronously so it never blocks Pass 1 translations
         if refine_chain and len(refine_chain) >= 2:
-            try:
-                segs: list[TranscriptSegment] = [item["segment"] for item in refine_chain]
-                merged_text = " ".join(s.text.strip() for s in segs if s.text.strip()).strip()
-                if not merged_text:
+            executor = self._translation_executor
+            if executor is not None:
+                try:
+                    executor.submit(
+                        self._run_refine_task,
+                        refine_chain,
+                        translator,
+                        target_language,
+                        channel,
+                    )
                     return
-                first_seg = segs[0]
-                last_seg = segs[-1]
-                merged_seg = TranscriptSegment(
-                    start=first_seg.start,
-                    end=max(first_seg.end, last_seg.end),
-                    text=merged_text,
-                    language=last_seg.language or first_seg.language,
-                    speaker=first_seg.speaker,
-                )
-                prior_ctx = refine_chain[0].get("prior_context") or None
-                refined_t = translator.translate_segment(
-                    merged_seg,
-                    target_language=target_language,
-                    context=prior_ctx,
-                )
-                anchor_id = int(refine_chain[0]["id"])
-                merged_ids = [int(item["id"]) for item in refine_chain[1:]]
-                merged_id_set = set(merged_ids)
+                except RuntimeError as exc:
+                    logger.debug("Executor unavailable for refinement, running inline: %s", exc)
+            self._run_refine_task(refine_chain, translator, target_language, channel)
 
-                with self._lock:
-                    for mid in merged_ids:
-                        self._translated_by_id.pop(mid, None)
-                    self._translated_by_id[anchor_id] = refined_t
+    def _run_refine_task(
+        self,
+        refine_chain: list[dict[str, Any]],
+        translator: TranslationProvider,
+        target_language: str,
+        channel: str,
+    ) -> None:
+        """Merge and re-translate forced-split fragments into one coherent sentence."""
+        try:
+            segs: list[TranscriptSegment] = [item["segment"] for item in refine_chain]
+            merged_text = _dedupe_join([s.text for s in segs if s.text.strip()])
+            if not merged_text:
+                return
+            first_seg = segs[0]
+            last_seg = segs[-1]
+            merged_seg = TranscriptSegment(
+                start=first_seg.start,
+                end=max(first_seg.end, last_seg.end),
+                text=merged_text,
+                language=last_seg.language or first_seg.language,
+                speaker=first_seg.speaker,
+            )
+            prior_ctx = refine_chain[0].get("prior_context") or None
+            refined_t = translator.translate_segment(
+                merged_seg,
+                target_language=target_language,
+                context=prior_ctx,
+            )
+            anchor_id = int(refine_chain[0]["id"])
+            merged_ids = [int(item["id"]) for item in refine_chain[1:]]
+            merged_id_set = set(merged_ids)
 
-                    new_entries: list[dict[str, Any]] = []
-                    for entry in self._entries:
-                        if entry["id"] in merged_id_set:
-                            continue
-                        if entry["id"] == anchor_id:
-                            entry["segment"] = merged_seg.to_dict()
-                            entry["translated_text"] = refined_t.translated_text
-                            entry["translation_provider"] = refined_t.provider
-                            entry["translating"] = False
-                            entry["refined"] = True
-                        new_entries.append(entry)
-                    self._entries = new_entries
+            with self._lock:
+                for mid in merged_ids:
+                    self._translated_by_id.pop(mid, None)
+                self._translated_by_id[anchor_id] = refined_t
 
-                    hist = self._recent_context_by_channel.setdefault(channel, [])
-                    hist.append((merged_seg.text, refined_t.translated_text))
-                    if len(hist) > 4:
-                        del hist[:-4]
+                new_entries: list[dict[str, Any]] = []
+                for entry in self._entries:
+                    if entry["id"] in merged_id_set:
+                        continue
+                    if entry["id"] == anchor_id:
+                        entry["segment"] = merged_seg.to_dict()
+                        entry["translated_text"] = refined_t.translated_text
+                        entry["translation_provider"] = refined_t.provider
+                        entry["translating"] = False
+                        entry["refined"] = True
+                    new_entries.append(entry)
+                self._entries = new_entries
 
-                self._broadcast(
-                    {
-                        "type": "refine",
-                        "data": {
-                            "anchor_id": anchor_id,
-                            "merged_ids": merged_ids,
-                            "segment": merged_seg.to_dict(),
-                            "translated_text": refined_t.translated_text,
-                            "translation_provider": refined_t.provider,
-                            "refined": True,
-                        },
-                    }
-                )
-            except Exception as exc:
-                logger.debug("Forced-split sentence refinement skipped due to error: %s", exc)
+                hist = self._recent_context_by_channel.setdefault(channel, [])
+                hist.append((merged_seg.text, refined_t.translated_text))
+                if len(hist) > 4:
+                    del hist[:-4]
+
+            self._broadcast(
+                {
+                    "type": "refine",
+                    "data": {
+                        "anchor_id": anchor_id,
+                        "merged_ids": merged_ids,
+                        "segment": merged_seg.to_dict(),
+                        "translated_text": refined_t.translated_text,
+                        "translation_provider": refined_t.provider,
+                        "refined": True,
+                    },
+                }
+            )
+        except Exception as exc:
+            logger.debug("Forced-split sentence refinement skipped due to error: %s", exc)
 
     def _handle_segment(self, event: RealtimeTranscriptEvent) -> None:
         segment: TranscriptSegment = event.segment
@@ -262,7 +302,7 @@ class MeetingSessionManager:
             translator = self._translator
             executor = self._translation_executor
             target_language = self._target_language
-            context = list(self._recent_context_by_channel.get(event.channel, []))[-2:]
+            context = list(self._recent_context_by_channel.get(event.channel, []))[-1:]
 
             refine_chain: list[dict[str, Any]] | None = None
             if should_translate:
@@ -322,6 +362,10 @@ class MeetingSessionManager:
                 refine_chain=refine_chain,
             )
 
+    def _handle_partial(self, channel: AudioChannel, text: str) -> None:
+        if text:
+            self._broadcast({"type": "partial", "data": {"channel": channel, "text": text}})
+
     def _handle_error(self, exc: Exception) -> None:
         self._broadcast({"type": "error", "message": str(exc)})
 
@@ -331,10 +375,8 @@ class MeetingSessionManager:
         source: CaptureSource = "mic",
         language: str | None = None,
         target_language: str | None = None,
-        mode: str | None = None,
-        prefer: str | None = None,
-        local_model: str | None = None,
         enable_translation: bool = True,
+        vad_eagerness: str = "auto",
         title: str = "Live Meeting",
         mic_device: int | str | None = None,
         loopback_device: int | str | None = None,
@@ -347,8 +389,6 @@ class MeetingSessionManager:
 
         try:
             settings: AppSettings = self._settings_store.load()
-            eff_mode = mode or settings.mode
-            eff_prefer = prefer or settings.prefer
             norm_lang = validate_language_code(language or settings.source_language, allow_auto=True)
             norm_target = validate_language_code(
                 target_language or settings.target_language,
@@ -357,36 +397,22 @@ class MeetingSessionManager:
 
             config = settings.to_transcribe_config(
                 env_dir=self._env_dir,
-                mode=eff_mode,
-                prefer=eff_prefer,
                 language=norm_lang,
                 target_language=norm_target,
-                local_model=local_model or settings.local_stt_model,
             )
 
-            on_fallback = lambda reason, _: self._broadcast({"type": "notice", "message": f"Fallback: {reason}"})
-            stt_provider = self._stt_factory(config, on_fallback)
+            stt_provider = self._stt_factory(config)
             translator = (
                 self._translator_factory(
-                    mode=eff_mode,
-                    prefer=eff_prefer,
                     env_dir=self._env_dir,
                     openai_model=settings.openai_translate_model,
-                    ollama_base_url=settings.ollama_base_url,
-                    ollama_model=settings.ollama_model,
-                    on_fallback=on_fallback,
                 )
                 if enable_translation
                 else None
             )
             summarizer = self._summarizer_factory(
-                mode=eff_mode,
-                prefer=eff_prefer,
                 env_dir=self._env_dir,
                 openai_model=settings.openai_summary_model,
-                ollama_base_url=settings.ollama_base_url,
-                ollama_model=settings.ollama_model,
-                on_fallback=on_fallback,
             )
             capture_backend = self._capture_factory(
                 source,
@@ -394,16 +420,32 @@ class MeetingSessionManager:
                 loopback_device=loopback_device,
             )
 
-            streamer = RealtimeTranscriber(
-                capture_backend,
-                stt_provider,
-                language=norm_lang,
-                vad_silence_seconds=settings.vad_silence_seconds,
-                vad_max_utterance_seconds=settings.vad_max_utterance_seconds,
-                on_segment=self._handle_segment,
-                on_error=self._handle_error,
-            )
-            executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="audio2text-tr")
+            use_openai_realtime = not self._custom_stt_factory and bool(config.openai_api_key)
+
+            streamer: RealtimeTranscriber | OpenAIRealtimeTranscriber
+            if use_openai_realtime:
+                streamer = OpenAIRealtimeTranscriber(
+                    capture_backend,
+                    api_key=config.openai_api_key,
+                    model=config.openai_model,
+                    language=norm_lang,
+                    vad_eagerness=vad_eagerness,
+                    on_segment=self._handle_segment,
+                    on_partial=self._handle_partial,
+                    on_error=self._handle_error,
+                )
+            else:
+                streamer = RealtimeTranscriber(
+                    capture_backend,
+                    stt_provider,
+                    language=norm_lang,
+                    vad_silence_seconds=settings.vad_silence_seconds,
+                    vad_max_utterance_seconds=settings.vad_max_utterance_seconds,
+                    on_segment=self._handle_segment,
+                    on_error=self._handle_error,
+                )
+
+            executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="audio2text-tr")
             with self._lock:
                 self._streamer = streamer
                 self._translator = translator
@@ -412,7 +454,7 @@ class MeetingSessionManager:
                 self._enable_translation = enable_translation
                 self._target_language = norm_target
                 self._title = title.strip() or "Live Meeting"
-                self._mode = eff_mode
+                self._mode = "openai"
                 self._source = source
                 self._next_entry_id = 1
                 self._entries = []
@@ -424,6 +466,40 @@ class MeetingSessionManager:
 
             try:
                 streamer.start()
+            except ProviderNotAvailableError as exc:
+                if isinstance(streamer, OpenAIRealtimeTranscriber):
+                    logger.warning("OpenAI Realtime WS unavailable, falling back to HTTP OpenAI STT: %s", exc)
+                    self._broadcast(
+                        {
+                            "type": "notice",
+                            "message": f"Realtime WebSocket unavailable; using HTTP STT ({exc})",
+                        }
+                    )
+                    fallback_streamer = RealtimeTranscriber(
+                        capture_backend,
+                        stt_provider,
+                        language=norm_lang,
+                        vad_silence_seconds=settings.vad_silence_seconds,
+                        vad_max_utterance_seconds=settings.vad_max_utterance_seconds,
+                        on_segment=self._handle_segment,
+                        on_error=self._handle_error,
+                    )
+                    with self._lock:
+                        self._streamer = fallback_streamer
+                    try:
+                        fallback_streamer.start()
+                    except Exception:
+                        executor.shutdown(wait=False)
+                        with self._lock:
+                            self._streamer = None
+                            self._translation_executor = None
+                        raise
+                else:
+                    executor.shutdown(wait=False)
+                    with self._lock:
+                        self._streamer = None
+                        self._translation_executor = None
+                    raise
             except Exception:
                 executor.shutdown(wait=False)
                 with self._lock:
@@ -440,7 +516,7 @@ class MeetingSessionManager:
             "source": source,
             "language": norm_lang,
             "target_language": norm_target,
-            "mode": eff_mode,
+            "mode": "openai",
             "enable_translation": enable_translation,
             "models": {
                 "stt": stt_provider.model_name,

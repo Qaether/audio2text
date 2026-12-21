@@ -1,14 +1,21 @@
-"""독립 STT 프로바이더 모듈 (로컬 faster-whisper, OpenAI API, 하이브리드 라우터)."""
+"""OpenAI STT provider package and factory."""
 
+from __future__ import annotations
+
+from audio2text.config import TranscribeConfig
 from audio2text.providers.base import STTProvider
-from audio2text.providers.hybrid import HybridSTTProvider, create_stt_provider
-from audio2text.providers.local_whisper import LocalWhisperProvider
 from audio2text.providers.openai_api import OpenAIProvider
 
-__all__ = [
-    "HybridSTTProvider",
-    "LocalWhisperProvider",
-    "OpenAIProvider",
-    "STTProvider",
-    "create_stt_provider",
-]
+
+def create_stt_provider(config: TranscribeConfig) -> STTProvider:
+    """Create the OpenAI STT provider from a TranscribeConfig."""
+    return OpenAIProvider(
+        api_key=config.openai_api_key,
+        model=config.openai_model,
+        timeout=config.openai_timeout,
+        chunk_duration_seconds=config.chunk_duration_seconds,
+        max_upload_bytes=config.max_upload_bytes,
+    )
+
+
+__all__ = ["OpenAIProvider", "STTProvider", "create_stt_provider"]

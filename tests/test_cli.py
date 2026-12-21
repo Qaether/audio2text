@@ -60,14 +60,14 @@ def test_cli_single_file_and_batch(
     monkeypatch.setattr(cli, "Transcriber", _FakeTranscriber)
 
     # 표준 출력 확인
-    exit_code = cli.main([str(wav_file), "--mode", "local", "--format", "txt"])
+    exit_code = cli.main([str(wav_file), "--format", "txt"])
     assert exit_code == 0
     captured = capsys.readouterr()
     assert "안녕하세요 회의입니다." in captured.out
 
     # 파일 저장 확인 (다중 포맷)
     out_dir = tmp_path / "out"
-    exit_code = cli.main([str(wav_file), "--mode", "local", "--format", "txt,srt,json", "--output", str(out_dir)])
+    exit_code = cli.main([str(wav_file), "--format", "txt,srt,json", "--output", str(out_dir)])
     assert exit_code == 0
     assert (out_dir / "sample.txt").is_file()
     assert (out_dir / "sample.srt").is_file()
@@ -75,7 +75,7 @@ def test_cli_single_file_and_batch(
 
     # 디렉터리 일괄 처리 확인
     batch_out = tmp_path / "batch_out"
-    exit_code = cli.main([str(tmp_path), "--mode", "local", "--format", "vtt", "--output", str(batch_out)])
+    exit_code = cli.main([str(tmp_path), "--format", "vtt", "--output", str(batch_out)])
     assert exit_code == 0
     assert (batch_out / "sample.vtt").is_file()
 
@@ -84,6 +84,6 @@ def test_cli_returns_error_code_on_missing_file(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    exit_code = cli.main([str(tmp_path / "nonexistent.wav"), "--mode", "local"])
+    exit_code = cli.main([str(tmp_path / "nonexistent.wav")])
     assert exit_code == 1
     assert "[Error]" in capsys.readouterr().err

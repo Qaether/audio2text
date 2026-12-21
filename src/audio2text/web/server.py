@@ -32,17 +32,13 @@ from audio2text.formatters.export import format_transcript
 from audio2text.history import HistoryStore, MeetingRecord
 from audio2text.models import TranscriptResult
 from audio2text.pipeline import Transcriber
+from audio2text.providers import create_stt_provider
 from audio2text.providers.base import STTProvider
-from audio2text.providers.hybrid import HybridSTTProvider, create_stt_provider
-from audio2text.providers.local_whisper import LocalWhisperProvider
-from audio2text.providers.openai_api import OpenAIProvider
 from audio2text.realtime.base import AudioCaptureBackend
 from audio2text.realtime.factory import CaptureSource, create_capture_backend, list_capture_devices
 from audio2text.settings_store import SettingsStore, get_model_presets
-from audio2text.summarizer.base import SummarizerProvider
-from audio2text.summarizer.hybrid import create_summarizer
-from audio2text.translator.base import TranslationProvider
-from audio2text.translator.hybrid import create_translator
+from audio2text.summarizer import SummarizerProvider, create_summarizer
+from audio2text.translator import TranslationProvider, create_translator
 from audio2text.web.session import MeetingSessionManager
 
 _STATIC_DIR = Path(__file__).parent / "static"
@@ -69,26 +65,20 @@ class TranslateRequest(BaseModel):
     text: str = Field(..., min_length=1)
     source_language: str = "auto"
     target_language: str = DEFAULT_TARGET_LANGUAGE
-    mode: str | None = None
-    prefer: str | None = None
 
 
 class SummarizeRequest(BaseModel):
     transcript: dict[str, Any]
     target_language: str = DEFAULT_TARGET_LANGUAGE
     title: str | None = None
-    mode: str | None = None
-    prefer: str | None = None
 
 
 class MeetingStartRequest(BaseModel):
     source: CaptureSource = "mic"
     language: str | None = None
     target_language: str | None = None
-    mode: str | None = None
-    prefer: str | None = None
-    local_model: str | None = None
     enable_translation: bool = True
+    vad_eagerness: str = "auto"
     title: str = "Live Meeting"
     mic_device: int | str | None = None
     loopback_device: int | str | None = None
@@ -103,18 +93,11 @@ class SpeakerRenameRequest(BaseModel):
 
 
 class SettingsUpdateRequest(BaseModel):
-    mode: str | None = None
-    prefer: str | None = None
     source_language: str | None = None
     target_language: str | None = None
     openai_stt_model: str | None = None
     openai_translate_model: str | None = None
     openai_summary_model: str | None = None
-    local_stt_model: str | None = None
-    local_device: str | None = None
-    local_compute_type: str | None = None
-    ollama_base_url: str | None = None
-    ollama_model: str | None = None
     vad_silence_seconds: float | None = None
     vad_max_utterance_seconds: float | None = None
 
@@ -124,8 +107,7 @@ def create_app(
     env_dir: str | None = None,
     settings_store: SettingsStore | None = None,
     history_store: HistoryStore | None = None,
-    stt_factory: Callable[[TranscribeConfig, Callable[[str, Exception | None], None] | None], STTProvider]
-    | None = None,
+    stt_factory: Callable[[TranscribeConfig], STTProvider] | None = None,
     translator_factory: Callable[..., TranslationProvider] | None = None,
     summarizer_factory: Callable[..., SummarizerProvider] | None = None,
     diarizer_factory: Callable[..., DiarizerProvider] | None = None,
@@ -136,71 +118,29 @@ def create_app(
     """Create a FastAPI local web application with dependency injection support."""
     resolved_settings_store = settings_store or SettingsStore(env_dir=env_dir)
     resolved_history_store = history_store or HistoryStore()
-    local_whisper_cache: dict[tuple[str, str, str, bool, int], LocalWhisperProvider] = {}
-    presets_cache: dict[tuple[str, str, bool, bool], tuple[float, dict[str, Any]]] = {}
+    presets_cache: dict[tuple[str, bool], tuple[float, dict[str, Any]]] = {}
 
     def _get_cached_presets(
         *,
-        ollama_base_url: str | None,
         openai_api_key: str | None,
-        probe_ollama: bool,
         probe_openai: bool,
         force_refresh: bool = False,
     ) -> dict[str, Any]:
         key_hash = hashlib.sha256((openai_api_key or "").encode("utf-8")).hexdigest()[:16]
-        cache_key = (ollama_base_url or "", key_hash, probe_ollama, probe_openai)
+        cache_key = (key_hash, probe_openai)
         now = time.monotonic()
         if not force_refresh and presets_cache_ttl_seconds > 0:
             cached = presets_cache.get(cache_key)
             if cached is not None and (now - cached[0]) < presets_cache_ttl_seconds:
                 return cached[1]
         presets = get_model_presets(
-            ollama_base_url if probe_ollama else None,
             openai_api_key=openai_api_key,
             probe_openai=probe_openai,
         )
         presets_cache[cache_key] = (now, presets)
         return presets
 
-    def _default_stt_factory(
-        cfg: TranscribeConfig,
-        cb: Callable[[str, Exception | None], None] | None,
-    ) -> STTProvider:
-        cache_key = (
-            cfg.local_model,
-            cfg.local_device,
-            cfg.local_compute_type,
-            cfg.vad_filter,
-            cfg.beam_size,
-        )
-        local_provider = local_whisper_cache.get(cache_key)
-        if local_provider is None:
-            local_provider = LocalWhisperProvider(
-                model_size=cfg.local_model,
-                device=cfg.local_device,
-                compute_type=cfg.local_compute_type,
-                vad_filter=cfg.vad_filter,
-                beam_size=cfg.beam_size,
-            )
-            local_whisper_cache[cache_key] = local_provider
-
-        if cfg.mode == "local":
-            return local_provider
-
-        openai_provider = OpenAIProvider(
-            api_key=cfg.openai_api_key,
-            model=cfg.openai_model,
-            timeout=cfg.openai_timeout,
-            chunk_duration_seconds=cfg.chunk_duration_seconds,
-            max_upload_bytes=cfg.max_upload_bytes,
-        )
-        if cfg.mode == "openai":
-            return openai_provider
-        if cfg.prefer == "local":
-            return HybridSTTProvider(local_provider, openai_provider, on_fallback=cb)
-        return HybridSTTProvider(openai_provider, local_provider, on_fallback=cb)
-
-    resolved_stt_factory = stt_factory or _default_stt_factory
+    resolved_stt_factory = stt_factory or create_stt_provider
     resolved_translator_factory = translator_factory or create_translator
     resolved_summarizer_factory = summarizer_factory or create_summarizer
     resolved_diarizer_factory = diarizer_factory or create_diarizer
@@ -209,7 +149,7 @@ def create_app(
     session_manager = MeetingSessionManager(
         env_dir=env_dir,
         settings_store=resolved_settings_store,
-        stt_factory=resolved_stt_factory,
+        stt_factory=stt_factory,
         translator_factory=resolved_translator_factory,
         summarizer_factory=resolved_summarizer_factory,
         capture_factory=resolved_capture_factory,
@@ -267,7 +207,6 @@ def create_app(
         return {
             "status": "ok",
             "platform": sys.platform,
-            "mode_default": settings.mode,
             "source_language_presets": list(DEFAULT_SOURCE_LANGUAGE_PRESETS),
             "target_language_presets": list(DEFAULT_TARGET_LANGUAGE_PRESETS),
             "target_language_default": settings.target_language,
@@ -277,14 +216,11 @@ def create_app(
                 "openai_stt": settings.openai_stt_model,
                 "openai_translate": settings.openai_translate_model,
                 "openai_summary": settings.openai_summary_model,
-                "local_stt": settings.local_stt_model,
-                "ollama": settings.ollama_model,
             },
         }
 
     @app.get("/api/settings")
     async def get_settings(
-        probe_ollama: bool = True,
         probe_openai: bool = True,
         force_refresh: bool = False,
     ) -> dict[str, Any]:
@@ -293,9 +229,7 @@ def create_app(
             cfg = TranscribeConfig.from_env(env_dir=env_dir)
             presets = await asyncio.to_thread(
                 _get_cached_presets,
-                ollama_base_url=settings.ollama_base_url,
                 openai_api_key=cfg.openai_api_key,
-                probe_ollama=probe_ollama,
                 probe_openai=probe_openai,
                 force_refresh=force_refresh,
             )
@@ -315,7 +249,6 @@ def create_app(
             cfg = TranscribeConfig.from_env(env_dir=env_dir)
             presets = await asyncio.to_thread(
                 get_model_presets,
-                updated.ollama_base_url,
                 openai_api_key=cfg.openai_api_key,
                 probe_openai=False,
             )
@@ -334,7 +267,6 @@ def create_app(
             cfg = TranscribeConfig.from_env(env_dir=env_dir)
             presets = await asyncio.to_thread(
                 get_model_presets,
-                reset.ollama_base_url,
                 openai_api_key=cfg.openai_api_key,
                 probe_openai=False,
             )
@@ -354,11 +286,8 @@ def create_app(
     @app.post("/api/transcribe")
     async def transcribe_upload(
         file: UploadFile = File(...),
-        mode: str | None = Form(None),
-        prefer: str | None = Form(None),
         language: str | None = Form(None),
         target_language: str | None = Form(None),
-        local_model: str | None = Form(None),
         translate: bool = Form(False),
         summarize: bool = Form(False),
         diarize: bool = Form(False),
@@ -373,8 +302,6 @@ def create_app(
 
         try:
             settings = resolved_settings_store.load()
-            eff_mode = mode or settings.mode
-            eff_prefer = prefer or settings.prefer
             norm_lang = validate_language_code(language or settings.source_language, allow_auto=True)
             norm_target = validate_language_code(
                 target_language or settings.target_language,
@@ -382,14 +309,11 @@ def create_app(
             )
             config = settings.to_transcribe_config(
                 env_dir=env_dir,
-                mode=eff_mode,
-                prefer=eff_prefer,
                 language=norm_lang,
                 target_language=norm_target,
-                local_model=local_model or settings.local_stt_model,
             )
             on_fallback = lambda reason, _: notices.append(reason)
-            provider = resolved_stt_factory(config, on_fallback)
+            provider = resolved_stt_factory(config)
             transcriber = Transcriber(config, provider=provider)
 
             with tempfile.TemporaryDirectory(prefix="audio2text_upload_") as tmp_dir:
@@ -437,13 +361,8 @@ def create_app(
                     translated_objs = None
                     if translate and transcript.segments:
                         translator = resolved_translator_factory(
-                            mode=eff_mode,
-                            prefer=eff_prefer,
                             env_dir=env_dir,
                             openai_model=settings.openai_translate_model,
-                            ollama_base_url=settings.ollama_base_url,
-                            ollama_model=settings.ollama_model,
-                            on_fallback=on_fallback,
                         )
                         translated_objs = translator.translate_transcript(
                             transcript,
@@ -454,13 +373,8 @@ def create_app(
                     memo_dict: dict[str, Any] | None = None
                     if summarize and (transcript.segments or transcript.text):
                         summarizer = resolved_summarizer_factory(
-                            mode=eff_mode,
-                            prefer=eff_prefer,
                             env_dir=env_dir,
                             openai_model=settings.openai_summary_model,
-                            ollama_base_url=settings.ollama_base_url,
-                            ollama_model=settings.ollama_model,
-                            on_fallback=on_fallback,
                         )
                         memo = summarizer.summarize(
                             transcript,
@@ -520,12 +434,8 @@ def create_app(
         try:
             settings = resolved_settings_store.load()
             translator = resolved_translator_factory(
-                mode=req.mode or settings.mode,
-                prefer=req.prefer or settings.prefer,
                 env_dir=env_dir,
                 openai_model=settings.openai_translate_model,
-                ollama_base_url=settings.ollama_base_url,
-                ollama_model=settings.ollama_model,
             )
             result = await asyncio.to_thread(
                 translator.translate_text,
@@ -543,12 +453,8 @@ def create_app(
             settings = resolved_settings_store.load()
             transcript = TranscriptResult.from_dict(req.transcript)
             summarizer = resolved_summarizer_factory(
-                mode=req.mode or settings.mode,
-                prefer=req.prefer or settings.prefer,
                 env_dir=env_dir,
                 openai_model=settings.openai_summary_model,
-                ollama_base_url=settings.ollama_base_url,
-                ollama_model=settings.ollama_model,
             )
             memo = await asyncio.to_thread(
                 summarizer.summarize,
@@ -568,10 +474,8 @@ def create_app(
                 source=req.source,
                 language=req.language,
                 target_language=req.target_language,
-                mode=req.mode,
-                prefer=req.prefer,
-                local_model=req.local_model,
                 enable_translation=req.enable_translation,
+                vad_eagerness=req.vad_eagerness,
                 title=req.title,
                 mic_device=req.mic_device,
                 loopback_device=req.loopback_device,
@@ -602,9 +506,9 @@ def create_app(
                         translations=list(state.get("entries") or []),
                         memo=state.get("memo"),
                     )
-                    await asyncio.to_thread(resolved_history_store.save, rec)
+                    resolved_history_store.save(rec)
                     state["history_id"] = rec.id
-                except HistoryError as exc:
+                except (HistoryError, RuntimeError) as exc:
                     logger.warning("Failed to auto-save live meeting to history: %s", exc)
             return state
         except Audio2TextError as exc:
