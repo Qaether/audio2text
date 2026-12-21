@@ -133,6 +133,7 @@
     }
 
     const ts = document.createElement("span");
+    ts.dataset.role = "timestamp";
     ts.textContent = `${formatSeconds(seg.start)} - ${formatSeconds(seg.end)}`;
     meta.appendChild(ts);
 
@@ -141,10 +142,17 @@
       lang.textContent = `[${seg.language}]`;
       meta.appendChild(lang);
     }
+    if (entry.refined) {
+      const badge = document.createElement("span");
+      badge.className = "refined-badge";
+      badge.textContent = "Refined";
+      meta.appendChild(badge);
+    }
     item.appendChild(meta);
 
     const hasTranslationSlot = Boolean(entry.translated_text || entry.translating);
     const orig = document.createElement("div");
+    orig.dataset.role = "original";
     orig.className = hasTranslationSlot ? "original-text" : "translated-text";
     orig.textContent = seg.text || "";
     item.appendChild(orig);
@@ -185,6 +193,51 @@
       transEl.remove();
       const origEl = item.querySelector(".original-text");
       if (origEl) origEl.className = "translated-text";
+    }
+    captionFeed.scrollTop = captionFeed.scrollHeight;
+  }
+
+  function applyRefinedTranslation(data) {
+    if (!data || data.anchor_id === undefined || data.anchor_id === null) return;
+    const anchor = captionFeed.querySelector(`.caption-item[data-entry-id="${data.anchor_id}"]`);
+    if (!anchor) return;
+
+    if (data.segment) {
+      const tsEl = anchor.querySelector('[data-role="timestamp"]');
+      if (tsEl) {
+        tsEl.textContent = `${formatSeconds(data.segment.start)} - ${formatSeconds(data.segment.end)}`;
+      }
+      const origEl = anchor.querySelector('[data-role="original"]');
+      if (origEl && data.segment.text !== undefined) {
+        origEl.textContent = data.segment.text;
+        origEl.className = "original-text";
+      }
+    }
+
+    let transEl = anchor.querySelector('[data-role="translation"]');
+    if (data.translated_text) {
+      if (!transEl) {
+        transEl = document.createElement("div");
+        transEl.dataset.role = "translation";
+        anchor.appendChild(transEl);
+      }
+      transEl.className = "translated-text";
+      transEl.textContent = data.translated_text;
+    }
+
+    const meta = anchor.querySelector(".caption-meta");
+    if (meta && !meta.querySelector(".refined-badge")) {
+      const badge = document.createElement("span");
+      badge.className = "refined-badge";
+      badge.textContent = "Refined";
+      meta.appendChild(badge);
+    }
+
+    if (Array.isArray(data.merged_ids)) {
+      data.merged_ids.forEach((mid) => {
+        const absorbed = captionFeed.querySelector(`.caption-item[data-entry-id="${mid}"]`);
+        if (absorbed) absorbed.remove();
+      });
     }
     captionFeed.scrollTop = captionFeed.scrollHeight;
   }
@@ -528,6 +581,8 @@
         appendCaption(captionFeed, msg.data);
       } else if (msg.type === "translation" && msg.data) {
         applyIncrementalTranslation(msg.data);
+      } else if (msg.type === "refine" && msg.data) {
+        applyRefinedTranslation(msg.data);
       } else if (msg.type === "status" && msg.data) {
         updateMeetingUI(Boolean(msg.data.active));
       } else if (msg.type === "stopped" && msg.data) {

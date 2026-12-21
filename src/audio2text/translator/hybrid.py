@@ -61,6 +61,7 @@ class HybridTranslationProvider(TranslationProvider):
         *,
         target_language: str = DEFAULT_TARGET_LANGUAGE,
         source_language: str = "auto",
+        context: list[tuple[str, str]] | None = None,
     ) -> TranslationResult:
         primary_error: Exception | None = None
 
@@ -70,6 +71,7 @@ class HybridTranslationProvider(TranslationProvider):
                     text,
                     target_language=target_language,
                     source_language=source_language,
+                    context=context,
                 )
             except (ProviderError, TranslationError) as exc:
                 primary_error = exc
@@ -95,6 +97,7 @@ class HybridTranslationProvider(TranslationProvider):
                 text,
                 target_language=target_language,
                 source_language=source_language,
+                context=context,
             )
         except (ProviderError, TranslationError) as exc:
             raise OfflineFallbackError(

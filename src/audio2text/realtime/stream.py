@@ -74,7 +74,7 @@ class RealtimeTranscriber:
         self._vads: dict[AudioChannel, EnergyVAD] = {}
         self._utterance_start: dict[AudioChannel, float] = {}
         self._last_prompt_by_channel: dict[AudioChannel, str] = {}
-        self._work_queue: queue.Queue[tuple[AudioChannel, np.ndarray, int, float] | None] = queue.Queue()
+        self._work_queue: queue.Queue[tuple[AudioChannel, np.ndarray, int, float, bool] | None] = queue.Queue()
         self._segments: list[TranscriptSegment] = []
         self._segments_lock = threading.Lock()
         self._detected_language: str = "unknown" if self._language == "auto" else self._language
@@ -110,7 +110,9 @@ class RealtimeTranscriber:
         utterance = vad.push(chunk.samples)
         if utterance is not None:
             start_ts = self._utterance_start.pop(chunk.channel, max(0.0, chunk.timestamp))
-            self._work_queue.put((chunk.channel, utterance, chunk.sample_rate, start_ts))
+            self._work_queue.put(
+                (chunk.channel, utterance, chunk.sample_rate, start_ts, vad.last_flush_was_forced)
+            )
 
     def _process_utterance(
         self,
@@ -118,6 +120,7 @@ class RealtimeTranscriber:
         samples: np.ndarray,
         sample_rate: int,
         start_offset: float,
+        forced_split: bool = False,
     ) -> None:
         normalized_samples = _normalize_utterance_for_stt(samples)
         prev_prompt = self._last_prompt_by_channel.get(channel)
@@ -153,6 +156,7 @@ class RealtimeTranscriber:
                 channel=channel,
                 is_final=True,
                 provider=result.provider,
+                forced_split=forced_split,
             )
             if self._on_segment is not None:
                 try:
@@ -166,9 +170,9 @@ class RealtimeTranscriber:
             if item is None:
                 self._work_queue.task_done()
                 break
-            channel, samples, sample_rate, start_offset = item
+            channel, samples, sample_rate, start_offset, forced_split = item
             try:
-                self._process_utterance(channel, samples, sample_rate, start_offset)
+                self._process_utterance(channel, samples, sample_rate, start_offset, forced_split)
             finally:
                 self._work_queue.task_done()
 
@@ -197,7 +201,7 @@ class RealtimeTranscriber:
                 remaining = vad.flush()
                 if remaining is not None:
                     start_ts = self._utterance_start.pop(channel, self._last_timestamp)
-                    self._work_queue.put((channel, remaining, vad.sample_rate, start_ts))
+                    self._work_queue.put((channel, remaining, vad.sample_rate, start_ts, False))
             self._work_queue.put(None)
             if self._worker_thread is not None:
                 self._worker_thread.join(timeout=30.0)

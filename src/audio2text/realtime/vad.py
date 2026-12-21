@@ -50,6 +50,7 @@ class EnergyVAD:
         self._speech_samples: int = 0
         self._trailing_silence_samples: int = 0
         self._in_speech: bool = False
+        self.last_flush_was_forced: bool = False
 
     @staticmethod
     def compute_rms(samples: np.ndarray) -> float:
@@ -109,6 +110,7 @@ class EnergyVAD:
 
     def flush(self, *, keep_overlap: bool = False) -> np.ndarray | None:
         """Emit any buffered speech immediately and reset internal state."""
+        self.last_flush_was_forced = False
         if not self._buffer:
             self.reset()
             return None
@@ -120,6 +122,7 @@ class EnergyVAD:
 
         utterance = np.concatenate(self._buffer, axis=0)
         self.reset()
+        self.last_flush_was_forced = keep_overlap
 
         if keep_overlap and self._overlap_max_samples > 0 and utterance.size > self._overlap_max_samples:
             # Retain tail audio across forced max-utterance splits so boundary words aren't dropped

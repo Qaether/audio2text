@@ -63,6 +63,7 @@ class RealtimeTranscriptEvent:
     channel: AudioChannel
     is_final: bool = True
     provider: str = ""
+    forced_split: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -70,4 +71,5 @@ class RealtimeTranscriptEvent:
             "channel": self.channel,
             "is_final": self.is_final,
             "provider": self.provider,
+            "forced_split": self.forced_split,
         }

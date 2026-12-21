@@ -23,6 +23,27 @@ def _normalize_source_language(raw_language: str | None) -> str:
         return "auto"
 
 
+def format_translation_context(context: list[tuple[str, str]] | None) -> str:
+    """Format recent (source, translation) pairs into a compact read-only prompt block."""
+    if not context:
+        return ""
+    lines: list[str] = []
+    for src, tr in context[-3:]:
+        s = (src or "").strip()
+        t = (tr or "").strip()
+        if s and t:
+            lines.append(f"- Source: {s}\n  Translation: {t}")
+        elif s:
+            lines.append(f"- Source: {s}")
+    if not lines:
+        return ""
+    return (
+        "Previous utterances for continuity only (DO NOT re-translate or repeat them):\n"
+        + "\n".join(lines)
+        + "\n\nTranslate ONLY the following new utterance naturally in context:"
+    )
+
+
 class TranslationProvider(ABC):
     """Abstract base class for pluggable translation providers."""
 
@@ -47,6 +68,7 @@ class TranslationProvider(ABC):
         *,
         target_language: str = DEFAULT_TARGET_LANGUAGE,
         source_language: str = "auto",
+        context: list[tuple[str, str]] | None = None,
     ) -> TranslationResult:
         """Translate a single string into the specified ISO 639-1 target language."""
 
@@ -55,6 +77,7 @@ class TranslationProvider(ABC):
         segment: TranscriptSegment,
         *,
         target_language: str = DEFAULT_TARGET_LANGUAGE,
+        context: list[tuple[str, str]] | None = None,
     ) -> TranslatedSegment:
         """Translate a single TranscriptSegment."""
         target = validate_language_code(target_language, allow_auto=False)
@@ -67,11 +90,26 @@ class TranslationProvider(ABC):
                 provider="passthrough",
                 model="identity",
             )
-        translated = self.translate_text(
-            segment.text,
-            target_language=target,
-            source_language=src_lang,
-        )
+        if context:
+            try:
+                translated = self.translate_text(
+                    segment.text,
+                    target_language=target,
+                    source_language=src_lang,
+                    context=context,
+                )
+            except TypeError:
+                translated = self.translate_text(
+                    segment.text,
+                    target_language=target,
+                    source_language=src_lang,
+                )
+        else:
+            translated = self.translate_text(
+                segment.text,
+                target_language=target,
+                source_language=src_lang,
+            )
         return TranslatedSegment(
             segment=segment,
             translated_text=translated.translated_text,

@@ -481,3 +481,79 @@ def test_hybrid_summarizer_swallows_callback_errors() -> None:
     )
     memo = hybrid.summarize(transcript, target_language="ko")
     assert "Meeting Notes" in memo.title
+
+
+def test_session_forced_split_triggers_sliding_context_and_refine(tmp_path: Path) -> None:
+    from audio2text.realtime.models import RealtimeTranscriptEvent
+    from audio2text.web.session import MeetingSessionManager
+
+    seen_calls: list[tuple[str, Any]] = []
+
+    class _ContextTrackingTranslator(TranslationProvider):
+        @property
+        def name(self) -> str:
+            return "mock:ctx-tr"
+
+        @property
+        def model_name(self) -> str:
+            return "mock"
+
+        def is_available(self) -> bool:
+            return True
+
+        def translate_text(
+            self,
+            text: str,
+            *,
+            target_language: str = "en",
+            source_language: str = "auto",
+            context: list[tuple[str, str]] | None = None,
+        ) -> TranslationResult:
+            seen_calls.append((text, context))
+            return TranslationResult(
+                source_text=text,
+                translated_text=f"[EN] {text}",
+                source_language=source_language,
+                target_language=target_language,
+                provider=self.name,
+                model=self.model_name,
+            )
+
+    store = SettingsStore(storage_path=tmp_path / "settings.json", env_dir=tmp_path)
+    mgr = MeetingSessionManager(env_dir=tmp_path, settings_store=store)
+    mgr._translator = _ContextTrackingTranslator()
+    mgr._enable_translation = True
+    mgr._target_language = "en"
+
+    broadcasts: list[dict[str, Any]] = []
+    mgr._broadcast = broadcasts.append  # type: ignore[method-assign]
+
+    # Fragment 1: forced_split=True
+    ev1 = RealtimeTranscriptEvent(
+        segment=TranscriptSegment(start=0.0, end=6.0, text="어제 회의에서 논의한 내용을", language="ko", speaker="me"),
+        channel="me",
+        provider="mock",
+        forced_split=True,
+    )
+    # Fragment 2: forced_split=False -> completes the sentence and triggers Pass 2 refine!
+    ev2 = RealtimeTranscriptEvent(
+        segment=TranscriptSegment(start=6.0, end=8.5, text="오늘 바로 반영하기로 했습니다.", language="ko", speaker="me"),
+        channel="me",
+        provider="mock",
+        forced_split=False,
+    )
+    mgr._handle_segment(ev1)
+    mgr._handle_segment(ev2)
+
+    # Second call received fragment 1 as sliding context
+    assert len(seen_calls) == 3  # frag1, frag2 (with ctx), merged refinement
+    assert seen_calls[1][1] is not None and len(seen_calls[1][1]) == 1
+
+    # Refine broadcast merged entry 2 into anchor entry 1
+    refine_msgs = [m for m in broadcasts if m.get("type") == "refine"]
+    assert len(refine_msgs) == 1
+    assert refine_msgs[0]["data"]["anchor_id"] == 1
+    assert refine_msgs[0]["data"]["merged_ids"] == [2]
+    assert "어제 회의에서 논의한 내용을 오늘 바로 반영하기로 했습니다." in refine_msgs[0]["data"]["segment"]["text"]
+    assert len(mgr._entries) == 1
+    assert mgr._entries[0]["refined"] is True

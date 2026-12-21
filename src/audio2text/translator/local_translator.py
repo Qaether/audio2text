@@ -8,7 +8,7 @@ import httpx
 
 from audio2text.config import DEFAULT_TARGET_LANGUAGE, validate_language_code
 from audio2text.exceptions import ProviderNotAvailableError, TranslationError
-from audio2text.translator.base import TranslationProvider
+from audio2text.translator.base import TranslationProvider, format_translation_context
 from audio2text.translator.models import TranslationResult
 
 
@@ -52,6 +52,7 @@ class OllamaTranslator(TranslationProvider):
         *,
         target_language: str = DEFAULT_TARGET_LANGUAGE,
         source_language: str = "auto",
+        context: list[tuple[str, str]] | None = None,
     ) -> TranslationResult:
         target = validate_language_code(target_language, allow_auto=False)
         source = validate_language_code(source_language, allow_auto=True)
@@ -66,6 +67,9 @@ class OllamaTranslator(TranslationProvider):
                 model="identity" if cleaned else self._model,
             )
 
+        context_block = format_translation_context(context)
+        user_content = f"{context_block}\n{cleaned}" if context_block else cleaned
+
         payload = {
             "model": self._model,
             "stream": False,
@@ -77,7 +81,7 @@ class OllamaTranslator(TranslationProvider):
                         "Output ONLY the translation without extra commentary."
                     ),
                 },
-                {"role": "user", "content": cleaned},
+                {"role": "user", "content": user_content},
             ],
         }
 

@@ -110,3 +110,39 @@ def test_translation_error_cases() -> None:
 
     with pytest.raises(ConfigError):
         create_translator(mode="unknown")
+
+
+def test_openai_translator_injects_sliding_context_prompt() -> None:
+    captured_messages: list[Any] = []
+
+    class _FakeResp:
+        class _Choice:
+            class _Msg:
+                content = "그래서 일정이 다음 주로 미뤄졌습니다."
+
+            message = _Msg()
+
+        choices = [_Choice()]
+
+    class _FakeCompletions:
+        def create(self, **kwargs: Any) -> Any:
+            captured_messages.append(kwargs["messages"])
+            return _FakeResp()
+
+    class _FakeChat:
+        completions = _FakeCompletions()
+
+    class _FakeClient:
+        chat = _FakeChat()
+
+    tr = OpenAITranslator(client=_FakeClient(), model="gpt-6-luna")
+    res = tr.translate_text(
+        "so the schedule was pushed to next week.",
+        target_language="ko",
+        source_language="en",
+        context=[("The client requested changes", "고객이 변경을 요청했습니다")],
+    )
+    assert res.translated_text == "그래서 일정이 다음 주로 미뤄졌습니다."
+    user_msg = captured_messages[0][1]["content"]
+    assert "The client requested changes" in user_msg
+    assert "so the schedule was pushed to next week." in user_msg

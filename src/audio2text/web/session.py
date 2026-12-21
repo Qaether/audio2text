@@ -77,6 +77,8 @@ class MeetingSessionManager:
         self._next_entry_id: int = 1
         self._entries: list[dict[str, Any]] = []
         self._translated_by_id: dict[int, TranslatedSegment] = {}
+        self._recent_context_by_channel: dict[str, list[tuple[str, str]]] = {}
+        self._forced_split_chain_by_channel: dict[str, list[dict[str, Any]]] = {}
         self._last_transcript: TranscriptResult | None = None
         self._last_memo: MeetingMemo | None = None
 
@@ -126,11 +128,19 @@ class MeetingSessionManager:
         segment: TranscriptSegment,
         translator: TranslationProvider,
         target_language: str,
+        *,
+        channel: str = "mixed",
+        context: list[tuple[str, str]] | None = None,
+        refine_chain: list[dict[str, Any]] | None = None,
     ) -> None:
         translated_text: str | None = None
         translation_provider: str | None = None
         try:
-            t_seg = translator.translate_segment(segment, target_language=target_language)
+            t_seg = translator.translate_segment(
+                segment,
+                target_language=target_language,
+                context=context,
+            )
             translated_text = t_seg.translated_text
             translation_provider = t_seg.provider
             with self._lock:
@@ -141,6 +151,10 @@ class MeetingSessionManager:
                         entry["translation_provider"] = translation_provider
                         entry["translating"] = False
                         break
+                hist = self._recent_context_by_channel.setdefault(channel, [])
+                hist.append((segment.text, translated_text))
+                if len(hist) > 4:
+                    del hist[:-4]
         except Exception as exc:
             logger.warning("Real-time translation failed (showing original only): %s", exc)
             with self._lock:
@@ -174,6 +188,71 @@ class MeetingSessionManager:
             }
         )
 
+        # Pass 2: Re-translate and merge forced-split fragments into one coherent sentence
+        if refine_chain and len(refine_chain) >= 2:
+            try:
+                segs: list[TranscriptSegment] = [item["segment"] for item in refine_chain]
+                merged_text = " ".join(s.text.strip() for s in segs if s.text.strip()).strip()
+                if not merged_text:
+                    return
+                first_seg = segs[0]
+                last_seg = segs[-1]
+                merged_seg = TranscriptSegment(
+                    start=first_seg.start,
+                    end=max(first_seg.end, last_seg.end),
+                    text=merged_text,
+                    language=last_seg.language or first_seg.language,
+                    speaker=first_seg.speaker,
+                )
+                prior_ctx = refine_chain[0].get("prior_context") or None
+                refined_t = translator.translate_segment(
+                    merged_seg,
+                    target_language=target_language,
+                    context=prior_ctx,
+                )
+                anchor_id = int(refine_chain[0]["id"])
+                merged_ids = [int(item["id"]) for item in refine_chain[1:]]
+                merged_id_set = set(merged_ids)
+
+                with self._lock:
+                    for mid in merged_ids:
+                        self._translated_by_id.pop(mid, None)
+                    self._translated_by_id[anchor_id] = refined_t
+
+                    new_entries: list[dict[str, Any]] = []
+                    for entry in self._entries:
+                        if entry["id"] in merged_id_set:
+                            continue
+                        if entry["id"] == anchor_id:
+                            entry["segment"] = merged_seg.to_dict()
+                            entry["translated_text"] = refined_t.translated_text
+                            entry["translation_provider"] = refined_t.provider
+                            entry["translating"] = False
+                            entry["refined"] = True
+                        new_entries.append(entry)
+                    self._entries = new_entries
+
+                    hist = self._recent_context_by_channel.setdefault(channel, [])
+                    hist.append((merged_seg.text, refined_t.translated_text))
+                    if len(hist) > 4:
+                        del hist[:-4]
+
+                self._broadcast(
+                    {
+                        "type": "refine",
+                        "data": {
+                            "anchor_id": anchor_id,
+                            "merged_ids": merged_ids,
+                            "segment": merged_seg.to_dict(),
+                            "translated_text": refined_t.translated_text,
+                            "translation_provider": refined_t.provider,
+                            "refined": True,
+                        },
+                    }
+                )
+            except Exception as exc:
+                logger.debug("Forced-split sentence refinement skipped due to error: %s", exc)
+
     def _handle_segment(self, event: RealtimeTranscriptEvent) -> None:
         segment: TranscriptSegment = event.segment
         with self._lock:
@@ -183,6 +262,23 @@ class MeetingSessionManager:
             translator = self._translator
             executor = self._translation_executor
             target_language = self._target_language
+            context = list(self._recent_context_by_channel.get(event.channel, []))[-2:]
+
+            refine_chain: list[dict[str, Any]] | None = None
+            if should_translate:
+                chain = self._forced_split_chain_by_channel.setdefault(event.channel, [])
+                if event.forced_split:
+                    if not chain:
+                        chain.append({"id": entry_id, "segment": segment, "prior_context": list(context)})
+                    else:
+                        chain.append({"id": entry_id, "segment": segment})
+                    if len(chain) >= 3:
+                        refine_chain = list(chain)
+                        chain.clear()
+                elif chain:
+                    chain.append({"id": entry_id, "segment": segment})
+                    refine_chain = list(chain)
+                    chain.clear()
 
             entry = {
                 "id": entry_id,
@@ -193,6 +289,8 @@ class MeetingSessionManager:
                 "target_language": target_language if self._enable_translation else None,
                 "stt_provider": event.provider,
                 "translation_provider": None,
+                "forced_split": event.forced_split,
+                "refined": False,
             }
             self._entries.append(entry)
 
@@ -207,11 +305,22 @@ class MeetingSessionManager:
                         segment,
                         translator,
                         target_language,
+                        channel=event.channel,
+                        context=context,
+                        refine_chain=refine_chain,
                     )
                     return
                 except RuntimeError as exc:
                     logger.debug("Translation executor unavailable, running inline: %s", exc)
-            self._run_translation_task(entry_id, segment, translator, target_language)
+            self._run_translation_task(
+                entry_id,
+                segment,
+                translator,
+                target_language,
+                channel=event.channel,
+                context=context,
+                refine_chain=refine_chain,
+            )
 
     def _handle_error(self, exc: Exception) -> None:
         self._broadcast({"type": "error", "message": str(exc)})
@@ -308,6 +417,8 @@ class MeetingSessionManager:
                 self._next_entry_id = 1
                 self._entries = []
                 self._translated_by_id = {}
+                self._recent_context_by_channel = {}
+                self._forced_split_chain_by_channel = {}
                 self._last_transcript = None
                 self._last_memo = None
 

@@ -6,7 +6,7 @@ from typing import Any
 
 from audio2text.config import DEFAULT_TARGET_LANGUAGE, validate_language_code
 from audio2text.exceptions import ProviderNotAvailableError, TranslationError
-from audio2text.translator.base import TranslationProvider
+from audio2text.translator.base import TranslationProvider, format_translation_context
 from audio2text.translator.models import TranslationResult
 
 
@@ -83,6 +83,7 @@ class OpenAITranslator(TranslationProvider):
         *,
         target_language: str = DEFAULT_TARGET_LANGUAGE,
         source_language: str = "auto",
+        context: list[tuple[str, str]] | None = None,
     ) -> TranslationResult:
         target = validate_language_code(target_language, allow_auto=False)
         source = validate_language_code(source_language, allow_auto=True)
@@ -131,12 +132,15 @@ class OpenAITranslator(TranslationProvider):
             bad_request_error = ()
             api_errors = ()
 
+        context_block = format_translation_context(context)
+        user_content = f"{context_block}\n{cleaned}" if context_block else cleaned
+
         try:
             req_kwargs: dict[str, Any] = {
                 "model": self._model,
                 "messages": [
                     {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": cleaned},
+                    {"role": "user", "content": user_content},
                 ],
             }
             if _supports_temperature(self._model):
