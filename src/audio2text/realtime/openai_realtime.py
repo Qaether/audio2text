@@ -148,25 +148,36 @@ class OpenAIRealtimeTranscriber:
         return self._running
 
     def _apply_smooth_agc(self, channel: AudioChannel, samples: np.ndarray) -> np.ndarray:
-        """Pass normal audio untouched (1.0x); only apply gentle lift for ultra-quiet mic streams."""
+        """Peak-limited RMS AGC: keeps normal audio at 1.0x and cleanly lifts quiet laptop mics."""
         if samples.size == 0:
             return samples
         peak = float(np.max(np.abs(samples)))
-        prev_env = self._gain_envelope.get(channel, 0.0)
-        env = max(peak, prev_env * 0.985)
-        self._gain_envelope[channel] = env
+        rms = float(np.sqrt(np.mean(samples * samples)))
+        if peak < 1e-5:
+            return samples
 
-        # Preserve original waveform for all normal audio (env >= 0.004) and silence (< 0.0003)
-        if env >= 0.004 or env < 0.0003:
+        # Track slow speech RMS envelope (only update on non-silent audio)
+        prev_rms = self._gain_envelope.get(channel, 0.0)
+        if rms >= 0.00025:
+            env_rms = rms if prev_rms <= 0.0 else (prev_rms * 0.88 + rms * 0.12)
+            self._gain_envelope[channel] = env_rms
+        else:
+            env_rms = prev_rms
+
+        if env_rms >= 0.035 or env_rms < 0.00025:
             target_gain = 1.0
         else:
-            target_gain = min(6.0, 0.024 / env)
+            # Target crisp -24 dBFS (rms=0.06) for quiet laptop mics without losing bit depth
+            target_gain = min(50.0, 0.06 / env_rms)
 
-        prev_gain = self._current_gain.get(channel, 1.0)
-        if abs(prev_gain - 1.0) < 1e-3 and abs(target_gain - 1.0) < 1e-3:
-            return samples
-        next_gain = prev_gain * 0.75 + target_gain * 0.25
+        # Hard peak ceiling (0.75) guarantees zero clipping even on sudden loud speech
+        max_safe_gain = 0.75 / peak
+        prev_gain = min(self._current_gain.get(channel, 1.0), max_safe_gain)
+        next_gain = min(prev_gain * 0.7 + target_gain * 0.3, max_safe_gain)
         self._current_gain[channel] = next_gain
+
+        if abs(prev_gain - 1.0) < 1e-3 and abs(next_gain - 1.0) < 1e-3:
+            return samples
         ramp = np.linspace(prev_gain, next_gain, samples.size, dtype=np.float32)
         return np.clip(samples * ramp, -1.0, 1.0).astype(np.float32)
 

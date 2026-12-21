@@ -430,7 +430,8 @@ class MeetingSessionManager:
         language: str | None = None,
         target_language: str | None = None,
         enable_translation: bool = True,
-        vad_eagerness: str = "auto",
+        speaker_count: int = 1,
+        vad_eagerness: str | None = None,
         title: str = "Live Meeting",
         mic_device: int | str | None = None,
         loopback_device: int | str | None = None,
@@ -476,6 +477,12 @@ class MeetingSessionManager:
 
             use_openai_realtime = not self._custom_stt_factory and bool(config.openai_api_key)
 
+            resolved_eagerness = (
+                vad_eagerness
+                if vad_eagerness in {"auto", "low", "medium", "high"}
+                else ("low" if speaker_count <= 1 else "auto" if speaker_count == 2 else "high")
+            )
+
             streamer: RealtimeTranscriber | OpenAIRealtimeTranscriber
             if use_openai_realtime:
                 streamer = OpenAIRealtimeTranscriber(
@@ -483,7 +490,7 @@ class MeetingSessionManager:
                     api_key=config.openai_api_key,
                     model=config.openai_model,
                     language=norm_lang,
-                    vad_eagerness=vad_eagerness,
+                    vad_eagerness=resolved_eagerness,
                     on_segment=self._handle_segment,
                     on_partial=self._handle_partial,
                     on_error=self._handle_error,

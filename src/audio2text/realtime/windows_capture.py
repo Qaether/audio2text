@@ -17,6 +17,47 @@ logger = logging.getLogger(__name__)
 _TARGET_SAMPLE_RATE = 24000
 
 
+class _StreamResampler:
+    """Stateful FFmpeg (PyAV) Sinc anti-aliasing resampler with NumPy fallback."""
+
+    def __init__(self, source_rate: int, target_rate: int = _TARGET_SAMPLE_RATE) -> None:
+        self._source_rate = source_rate
+        self._target_rate = target_rate
+        self._av_resampler: Any | None = None
+        if source_rate != target_rate:
+            try:
+                import av
+
+                self._av_resampler = av.AudioResampler(
+                    format="flt",
+                    layout="mono",
+                    rate=target_rate,
+                )
+            except Exception as exc:
+                logger.debug("PyAV AudioResampler unavailable, using fallback resampler: %s", exc)
+
+    def process(self, pcm: np.ndarray) -> tuple[np.ndarray, int]:
+        if self._source_rate == self._target_rate or pcm.size == 0:
+            return pcm, self._source_rate
+        if self._av_resampler is not None:
+            try:
+                import av
+
+                frame = av.AudioFrame.from_ndarray(
+                    np.ascontiguousarray(pcm, dtype=np.float32).reshape(1, -1),
+                    format="flt",
+                    layout="mono",
+                )
+                frame.sample_rate = self._source_rate
+                out_frames = self._av_resampler.resample(frame)
+                if out_frames:
+                    merged = np.concatenate([f.to_ndarray().reshape(-1) for f in out_frames]).astype(np.float32)
+                    return merged, self._target_rate
+            except Exception as exc:
+                logger.debug("PyAV resample step failed, falling back to NumPy: %s", exc)
+        return _resample_mono_to_target(pcm, self._source_rate, self._target_rate)
+
+
 def _resample_mono_to_target(pcm: np.ndarray, sample_rate: int, target_rate: int = _TARGET_SAMPLE_RATE) -> tuple[np.ndarray, int]:
     """Resample mono float32 PCM directly to 24 kHz (exact 2:1 decimation for 48 kHz)."""
     if sample_rate == target_rate or pcm.size == 0:
@@ -112,12 +153,13 @@ class SoundDeviceMicCapture(AudioCaptureBackend):
         except Exception:
             native_sr = self._sample_rate
         native_block = max(1, int(native_sr * self._block_duration))
+        resampler = _StreamResampler(native_sr, _TARGET_SAMPLE_RATE)
 
         def _sd_callback(indata: np.ndarray, frames: int, time_info: Any, status: Any) -> None:
             if not self._running:
                 return
             mono = np.mean(indata, axis=1).astype(np.float32) if indata.ndim > 1 else indata.astype(np.float32)
-            pcm_out, out_sr = _resample_mono_to_target(mono.copy(), native_sr, _TARGET_SAMPLE_RATE)
+            pcm_out, out_sr = resampler.process(mono.copy())
             chunk = RealtimeAudioChunk(
                 samples=pcm_out,
                 sample_rate=out_sr,
@@ -244,6 +286,7 @@ class WindowsWASAPILoopbackCapture(AudioCaptureBackend):
         self._running = True
         start_time = time.monotonic()
         last_audio_time = [start_time]
+        resampler = _StreamResampler(sample_rate, _TARGET_SAMPLE_RATE)
 
         def _stream_callback(
             in_data: bytes | None,
@@ -258,7 +301,7 @@ class WindowsWASAPILoopbackCapture(AudioCaptureBackend):
                 pcm = np.frombuffer(in_data, dtype=np.int16).astype(np.float32) / 32768.0
                 if channels > 1:
                     pcm = pcm.reshape(-1, channels).mean(axis=1)
-                pcm_out, out_sr = _resample_mono_to_target(pcm, sample_rate, _TARGET_SAMPLE_RATE)
+                pcm_out, out_sr = resampler.process(pcm)
                 now = time.monotonic()
                 last_audio_time[0] = now
                 callback(

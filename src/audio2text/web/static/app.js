@@ -645,18 +645,21 @@
     clearNotice();
     startBtn.disabled = true;
     try {
-      const res = await fetch("/api/meeting/start", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: document.getElementById("liveTitle").value,
-          source: document.getElementById("liveSource").value,
-          vad_eagerness: document.getElementById("liveEagerness").value,
-          language: readSelectValue("liveSourceLang", "liveSourceLangCustom") || "auto",
-          target_language: readSelectValue("liveTargetLang", "liveTargetLangCustom") || "ko",
-          enable_translation: document.getElementById("liveTranslate").checked,
-        }),
-      });
+        const speakerCount = parseInt(document.getElementById("liveSpeakerCount").value, 10) || 1;
+        const eagernessByCount = speakerCount <= 1 ? "low" : speakerCount === 2 ? "auto" : "high";
+        const res = await fetch("/api/meeting/start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: document.getElementById("liveTitle").value,
+            source: document.getElementById("liveSource").value,
+            speaker_count: speakerCount,
+            vad_eagerness: eagernessByCount,
+            language: readSelectValue("liveSourceLang", "liveSourceLangCustom") || "auto",
+            target_language: readSelectValue("liveTargetLang", "liveTargetLangCustom") || "ko",
+            enable_translation: document.getElementById("liveTranslate").checked,
+          }),
+        });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Failed to start meeting");
       captionFeed.innerHTML = "";

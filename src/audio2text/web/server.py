@@ -78,7 +78,8 @@ class MeetingStartRequest(BaseModel):
     language: str | None = None
     target_language: str | None = None
     enable_translation: bool = True
-    vad_eagerness: str = "auto"
+    speaker_count: int = Field(default=1, ge=1, le=20)
+    vad_eagerness: str | None = None
     title: str = "Live Meeting"
     mic_device: int | str | None = None
     loopback_device: int | str | None = None
@@ -475,6 +476,7 @@ def create_app(
                 language=req.language,
                 target_language=req.target_language,
                 enable_translation=req.enable_translation,
+                speaker_count=req.speaker_count,
                 vad_eagerness=req.vad_eagerness,
                 title=req.title,
                 mic_device=req.mic_device,
