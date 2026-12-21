@@ -141,7 +141,9 @@ class OpenAIRealtimeTranscriber:
         self._gain_envelope: dict[AudioChannel, float] = {}
         self._current_gain: dict[AudioChannel, float] = {}
         self._last_remote_active: float = 0.0
+        self._last_me_active: float = 0.0
         self._active_channel: AudioChannel = "me"
+        self._flush_requested: bool = False
 
     @property
     def is_running(self) -> bool:
@@ -188,14 +190,19 @@ class OpenAIRealtimeTranscriber:
         self._last_timestamp = max(self._last_timestamp, chunk.timestamp + chunk.duration)
         peak = float(np.max(np.abs(chunk.samples))) if chunk.samples.size else 0.0
 
-        # Prevent DualChannelCapture from doubling the Realtime API audio clock:
-        # skip exact-zero loopback heartbeats, and prioritize active remote audio over idle mic.
+        # Prevent DualChannelCapture from doubling the Realtime API audio clock,
+        # while STILL sending silence frames for the active channel so semantic_vad detects pauses!
         if chunk.channel == "remote":
-            if peak < 1e-6:
+            if peak >= 1e-6:
+                self._last_remote_active = now
+            elif (now - self._last_me_active) < 0.35:
+                # Mic is actively streaming; suppress loopback silence heartbeat to keep 1x clock
                 return
-            self._last_remote_active = now
-        elif chunk.channel == "me" and (now - self._last_remote_active) < 0.35 and peak < 0.003:
-            return
+        elif chunk.channel == "me":
+            if peak >= 0.001:
+                self._last_me_active = now
+            if (now - self._last_remote_active) < 0.35 and peak < 0.003:
+                return
 
         boosted = self._apply_smooth_agc(chunk.channel, chunk.samples)
         pcm_24k = _resample_to_24k(boosted, chunk.sample_rate)
@@ -309,6 +316,13 @@ class OpenAIRealtimeTranscriber:
                     while True:
                         item = await self._audio_queue.get()
                         if item is None:
+                            # Commit any remaining audio on stop() so the final sentence is never lost
+                            if uncommitted_audio_ms >= 100.0:
+                                uncommitted_audio_ms = 0.0
+                                try:
+                                    await ws.send(json.dumps({"type": "input_audio_buffer.commit"}))
+                                except Exception as exc:
+                                    logger.debug("Final stop commit skipped: %s", exc)
                             break
                         channel, b64_audio, chunk_ms = item
                         self._active_channel = channel
@@ -326,7 +340,7 @@ class OpenAIRealtimeTranscriber:
                 async def _receiver() -> None:
                     nonlocal turn_start_ts, speech_started_wall, uncommitted_audio_ms, forced_commit_pending
                     async for raw_msg in ws:
-                        if self._stop_event.is_set():
+                        if self._stop_event.is_set() and not self._flush_requested:
                             break
                         try:
                             ev = json.loads(raw_msg)
@@ -404,6 +418,16 @@ class OpenAIRealtimeTranscriber:
                     {sender_task, receiver_task},
                     return_when=asyncio.FIRST_COMPLETED,
                 )
+                # If sender finished (stop() requested), give receiver a short grace window for the final transcript
+                if sender_task in done and receiver_task in pending:
+                    try:
+                        await asyncio.wait_for(asyncio.shield(receiver_task), timeout=2.0)
+                    except (asyncio.TimeoutError, Exception) as exc:
+                        logger.debug("Final Realtime transcript grace window ended: %s", exc)
+                    try:
+                        await ws.close()
+                    except Exception as exc:
+                        logger.debug("Error closing Realtime WebSocket after grace window: %s", exc)
                 for task in pending:
                     task.cancel()
                 for task in done:
@@ -470,7 +494,8 @@ class OpenAIRealtimeTranscriber:
             raise AudioCaptureError(f"Failed to start audio capture for Realtime API: {exc}") from exc
 
     def stop(self) -> TranscriptResult:
-        """Stop audio capture, close Realtime WebSocket, and return accumulated TranscriptResult."""
+        """Stop audio capture, flush final Realtime transcript, and return accumulated TranscriptResult."""
+        self._flush_requested = True
         self._stop_event.set()
         if self._running:
             try:
@@ -487,7 +512,8 @@ class OpenAIRealtimeTranscriber:
                 logger.debug("Realtime stop sentinel skipped: %s", exc)
 
         if self._thread is not None and self._thread.is_alive():
-            self._thread.join(timeout=3.0)
+            self._thread.join(timeout=4.0)
+        self._flush_requested = False
         self._thread = None
         return self.get_transcript_result()
 
