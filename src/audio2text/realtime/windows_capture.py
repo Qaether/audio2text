@@ -14,22 +14,22 @@ from audio2text.realtime.base import AudioCaptureBackend, ChunkCallback
 from audio2text.realtime.models import AudioChannel, AudioDeviceInfo, RealtimeAudioChunk
 
 logger = logging.getLogger(__name__)
-_TARGET_SAMPLE_RATE = 16000
+_TARGET_SAMPLE_RATE = 24000
 
 
-def _resample_mono_to_16k(pcm: np.ndarray, sample_rate: int) -> tuple[np.ndarray, int]:
-    """Downsample mono float32 PCM to 16 kHz for optimal STT accuracy and upload speed."""
-    if sample_rate == _TARGET_SAMPLE_RATE or pcm.size == 0:
+def _resample_mono_to_target(pcm: np.ndarray, sample_rate: int, target_rate: int = _TARGET_SAMPLE_RATE) -> tuple[np.ndarray, int]:
+    """Resample mono float32 PCM directly to 24 kHz (exact 2:1 decimation for 48 kHz)."""
+    if sample_rate == target_rate or pcm.size == 0:
         return pcm, sample_rate
-    if sample_rate % _TARGET_SAMPLE_RATE == 0:
-        factor = sample_rate // _TARGET_SAMPLE_RATE
+    if sample_rate % target_rate == 0:
+        factor = sample_rate // target_rate
         usable = (pcm.size // factor) * factor
         if usable > 0:
-            return pcm[:usable].reshape(-1, factor).mean(axis=1).astype(np.float32), _TARGET_SAMPLE_RATE
-    target_len = max(1, int(round(pcm.size * _TARGET_SAMPLE_RATE / float(sample_rate))))
+            return pcm[:usable].reshape(-1, factor).mean(axis=1).astype(np.float32), target_rate
+    target_len = max(1, int(round(pcm.size * target_rate / float(sample_rate))))
     x_old = np.linspace(0.0, 1.0, pcm.size, endpoint=False)
     x_new = np.linspace(0.0, 1.0, target_len, endpoint=False)
-    return np.interp(x_new, x_old, pcm).astype(np.float32), _TARGET_SAMPLE_RATE
+    return np.interp(x_new, x_old, pcm).astype(np.float32), target_rate
 
 
 class SoundDeviceMicCapture(AudioCaptureBackend):
@@ -117,9 +117,9 @@ class SoundDeviceMicCapture(AudioCaptureBackend):
             if not self._running:
                 return
             mono = np.mean(indata, axis=1).astype(np.float32) if indata.ndim > 1 else indata.astype(np.float32)
-            pcm_16k, out_sr = _resample_mono_to_16k(mono.copy(), native_sr)
+            pcm_out, out_sr = _resample_mono_to_target(mono.copy(), native_sr, _TARGET_SAMPLE_RATE)
             chunk = RealtimeAudioChunk(
-                samples=pcm_16k,
+                samples=pcm_out,
                 sample_rate=out_sr,
                 timestamp=round(time.monotonic() - self._start_time, 3),
                 channel=self._channel,
@@ -258,12 +258,12 @@ class WindowsWASAPILoopbackCapture(AudioCaptureBackend):
                 pcm = np.frombuffer(in_data, dtype=np.int16).astype(np.float32) / 32768.0
                 if channels > 1:
                     pcm = pcm.reshape(-1, channels).mean(axis=1)
-                pcm_16k, out_sr = _resample_mono_to_16k(pcm, sample_rate)
+                pcm_out, out_sr = _resample_mono_to_target(pcm, sample_rate, _TARGET_SAMPLE_RATE)
                 now = time.monotonic()
                 last_audio_time[0] = now
                 callback(
                     RealtimeAudioChunk(
-                        samples=pcm_16k,
+                        samples=pcm_out,
                         sample_rate=out_sr,
                         timestamp=round(now - start_time, 3),
                         channel=self._channel,

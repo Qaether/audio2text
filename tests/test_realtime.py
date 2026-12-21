@@ -321,7 +321,6 @@ def test_openai_realtime_transcriber_with_mock_ws() -> None:
     updates = [p for p in sent_payloads if p.get("type") == "session.update"]
     assert len(updates) == 1
     assert updates[0]["session"]["audio"]["input"]["turn_detection"]["eagerness"] == "low"
-    assert updates[0]["session"]["audio"]["input"]["noise_reduction"]["type"] == "far_field"
     assert partials == [("me", "안녕")]
     assert len(finals) == 1
     assert finals[0].segment.text == "안녕하세요 반갑습니다."

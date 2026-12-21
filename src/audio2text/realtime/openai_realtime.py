@@ -38,10 +38,14 @@ def _has_clause_boundary(text: str) -> bool:
 
 
 def _resample_to_24k(samples: np.ndarray, sample_rate: int) -> np.ndarray:
-    """Resample mono float32 PCM to 24 kHz for OpenAI Realtime API."""
+    """Resample mono float32 PCM to 24 kHz cleanly (2:1 boxcar decimation for 48 kHz)."""
     arr = np.asarray(samples, dtype=np.float32).reshape(-1)
     if sample_rate == _REALTIME_SAMPLE_RATE or arr.size == 0:
         return arr
+    if sample_rate == 48000:
+        usable = (arr.size // 2) * 2
+        if usable > 0:
+            return arr[:usable].reshape(-1, 2).mean(axis=1).astype(np.float32)
     target_len = max(1, int(round(arr.size * _REALTIME_SAMPLE_RATE / float(sample_rate))))
     x_old = np.linspace(0.0, 1.0, arr.size, endpoint=False)
     x_new = np.linspace(0.0, 1.0, target_len, endpoint=False)
@@ -81,7 +85,6 @@ def _build_transcription_session_update(
             "audio": {
                 "input": {
                     "format": {"type": "audio/pcm", "rate": _REALTIME_SAMPLE_RATE},
-                    "noise_reduction": {"type": "far_field"},
                     "transcription": transcription_cfg,
                     "turn_detection": turn_detection,
                 }
@@ -145,21 +148,24 @@ class OpenAIRealtimeTranscriber:
         return self._running
 
     def _apply_smooth_agc(self, channel: AudioChannel, samples: np.ndarray) -> np.ndarray:
-        """Apply click-free sample-interpolated AGC so quiet laptop mic/loopback speech stays crisp."""
+        """Pass normal audio untouched (1.0x); only apply gentle lift for ultra-quiet mic streams."""
         if samples.size == 0:
             return samples
         peak = float(np.max(np.abs(samples)))
-        prev_gain = self._current_gain.get(channel, 1.0)
-        if peak >= 0.0003:
-            prev_env = self._gain_envelope.get(channel, peak)
-            env = max(peak, prev_env * 0.94)
-            self._gain_envelope[channel] = env
-            target_gain = min(40.0, 0.45 / env) if env < 0.45 else 1.0
-        else:
-            # Hold gain gently during brief pauses instead of snapping back to 1.0x
-            target_gain = max(1.0, prev_gain * 0.96)
+        prev_env = self._gain_envelope.get(channel, 0.0)
+        env = max(peak, prev_env * 0.985)
+        self._gain_envelope[channel] = env
 
-        next_gain = prev_gain * 0.7 + target_gain * 0.3
+        # Preserve original waveform for all normal audio (env >= 0.004) and silence (< 0.0003)
+        if env >= 0.004 or env < 0.0003:
+            target_gain = 1.0
+        else:
+            target_gain = min(6.0, 0.024 / env)
+
+        prev_gain = self._current_gain.get(channel, 1.0)
+        if abs(prev_gain - 1.0) < 1e-3 and abs(target_gain - 1.0) < 1e-3:
+            return samples
+        next_gain = prev_gain * 0.75 + target_gain * 0.25
         self._current_gain[channel] = next_gain
         ramp = np.linspace(prev_gain, next_gain, samples.size, dtype=np.float32)
         return np.clip(samples * ramp, -1.0, 1.0).astype(np.float32)
