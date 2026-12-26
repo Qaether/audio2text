@@ -1,6 +1,51 @@
-# audio2text
+<p align="center">
+  <img src="src/audio2text/web/static/icon.png" alt="audio2text icon" width="84" />
+</p>
 
-A fully modular, lightweight **OpenAI-powered** Python system for audio transcription, real-time meeting translation, multi-speaker diarization, local meeting history, and automated Markdown meeting notes — supporting both **Windows** and **macOS**.
+<h1 align="center">audio2text</h1>
+
+<p align="center">
+  <strong>Lightweight (~98 MB) BYOK real-time meeting translator, speech-to-text, and Markdown notes desktop app — no GPU, no subscription, no virtual audio cable on Windows.</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Qaether/audio2text/releases/tag/v0.1.0"><img src="https://img.shields.io/github/v/release/Qaether/audio2text?style=flat-square&color=4f8cff" alt="Release" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-30a46c?style=flat-square" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/python-3.12-3776ab?style=flat-square" alt="Python 3.12" />
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-1f2432?style=flat-square" alt="Windows and macOS" />
+</p>
+
+<p align="center">
+  <a href="https://github.com/Qaether/audio2text/releases/tag/v0.1.0"><strong>Download Windows App (v0.1.0 Portable ZIP)</strong></a>
+  &nbsp;·&nbsp;
+  <a href="#installation">Install from Source</a>
+  &nbsp;·&nbsp;
+  <a href="#api-key--configuration">API Key Setup</a>
+  &nbsp;·&nbsp;
+  <a href="./ARCHITECTURE.md">Architecture</a>
+</p>
+
+---
+
+## Why audio2text?
+
+| | `audio2text` | Typical Local Whisper Apps | Cloud SaaS Meeting Bots |
+| :--- | :--- | :--- | :--- |
+| **App Size** | **~98 MB** (no multi-GB model downloads) | 3–5 GB+ | Web / Bot |
+| **Hardware** | **Any CPU laptop** (no GPU required) | GPU recommended | Cloud |
+| **Windows System Audio** | **Built-in WASAPI Loopback** (no virtual cable) | Often requires setup | Bot joins call |
+| **Live Translation** | **Real-time (~1.3s avg)** with context refinement | Usually English-only / no live translate | Paid tiers |
+| **Pricing & Privacy** | **Free, MIT, BYOK** · 100% local history & notes | Free, local | $15–$30/month, cloud stored |
+
+### Transparent BYOK Cost Estimate
+
+You pay OpenAI directly only for what you use (no middleman markup or monthly subscription):
+
+- **File transcription (`gpt-transcribe`):** ~$0.0045 / min (~**$0.27 / hour**)
+- **Live streaming STT (`gpt-live-transcribe` / Realtime):** ~$0.017 / min (~**$1.00 / hour**)
+- **Live translation (`gpt-6-luna`) + Meeting Notes (`gpt-6.1-terra`):** pennies per meeting
+
+---
 
 - Roadmap & Design: [DEVELOPMENT_PLAN.md](./DEVELOPMENT_PLAN.md)
 - Architecture Principles: [ARCHITECTURE.md](./ARCHITECTURE.md)
