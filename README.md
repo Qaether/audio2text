@@ -15,13 +15,13 @@ A fully modular, lightweight **OpenAI-powered** Python system for audio transcri
   - Automatic silence-aware chunking for long recordings and OpenAI's 25 MB upload limit.
   - Exports to `TXT`, `SRT`, `VTT`, and `JSON` (single file or batch folder).
 - **Phase 2 — Real-Time Capture, Streaming Translation & Meeting Notes:**
-  - OS-isolated live audio capture (Windows WASAPI Loopback + mic, macOS mic + virtual audio such as BlackHole) with **OpenAI Realtime Transcription WebSocket** (`semantic_vad`, `far_field` noise reduction, live partial captions).
-  - Sliding-context translation (`gpt-6-luna`) and structured Markdown meeting notes (`gpt-6.1-terra`).
+  - OS-isolated live audio capture (Windows WASAPI Loopback + mic with PyAV 24 kHz anti-aliasing resampling, macOS mic + virtual audio such as BlackHole) with **OpenAI Realtime Transcription WebSocket** (`semantic_vad`, live partial captions, live audio level meter & elapsed timer).
+  - Joint ASR error-correcting translation (`gpt-6-luna`), adaptive sentence refinement, and structured Markdown meeting notes (`gpt-6.1-terra`) with extensible templates (`Standard Meeting`, `Daily Standup`, `Project Sync`, `Client / Sales Call`, `Lecture / Study`, or custom styles) and one-click **Regenerate**.
 - **Phase 3 — Local Web UI, Settings & Desktop App:**
-  - Local FastAPI + WebSocket Web UI with icon-first top navigation, screen reset, and live OpenAI model discovery (`GET /v1/models`).
-  - Lightweight `pywebview` desktop app wrapper with `--always-on-top` and `--overlay` mini caption bar mode.
+  - Adaptive local FastAPI + WebSocket Web UI with a 1-row quick control bar (`localStorage` preference memory), full-width live caption workspace (`A-/A+`, `Translation Only`, click-to-copy, smart auto-scroll `↓ Latest`), rendered Markdown notes (`Preview | Raw`), in-app OpenAI API Key setup, and live OpenAI model discovery (`GET /v1/models`).
+  - Lightweight `pywebview` desktop app wrapper with branded app icon, native OS Save dialog, and `--always-on-top` / `--overlay` mini caption bar mode.
 - **Phase 4 & 5 — Multi-Speaker Diarization & Local History Archive:**
-  - Standalone `diarization/` plugin (`AcousticDiarizer` + optional `pyannote.audio`) and `history/` local JSON archive with search, inline speaker renaming, and re-export.
+  - Standalone `diarization/` plugin (`AcousticDiarizer` + optional `pyannote.audio`) and `history/` local JSON archive with AI auto-title, search, inline title & speaker renaming, per-item quick delete, `Clear All`, and multi-format re-export.
 - **Modular by Design:** Every component (`audio`, `providers`, `formatters`, `realtime`, `translator`, `summarizer`, `diarization`, `history`, `settings_store`, `web`, `desktop`) can be imported and reused independently.
 
 ---
@@ -73,7 +73,17 @@ uv sync --python 3.12 --all-extras
 
 ## API Key & Configuration
 
-### Where to Put Your OpenAI API Key
+### Option 1 — Configure Directly Inside the App (Recommended for End Users)
+
+1. Launch `audio2text` (desktop app or web UI).
+2. If no key is configured yet, click **`Set API Key →`** on the top banner (or open the **Settings** tab).
+3. Paste your OpenAI API key (`sk-...`) and click **`Save`** (and optionally **`Test Connection`**).
+   - Saved keys are masked as `********************` in the UI and take effect immediately without restarting.
+   - **Storage location:**
+     - Source/dev run: `<repo>/.env.local`
+     - Standalone `.exe` build: `%APPDATA%\audio2text\.env.local` (Windows) or `~/Library/Application Support/audio2text/.env.local` (macOS)
+
+### Option 2 — Manual `.env.local` File
 
 Place your `OPENAI_API_KEY` in **`.env.local`** in the project root directory (`audio2text/.env.local`):
 
@@ -86,8 +96,42 @@ OPENAI_API_KEY=sk-...
   1. System environment variable (`OPENAI_API_KEY`)
   2. `.env.local` *(recommended for per-machine local setup)*
   3. `.env`
-- **Security:** `.env.local`, `.env`, and `.audio2text_settings.json` are excluded in `.gitignore`. Your API key is never committed to Git, never saved into UI settings files, and never exposed to the browser.
+- **Security:** `.env.local`, `.env`, and `.audio2text_settings.json` are excluded in `.gitignore`. Your API key is never committed to Git, never saved into `settings.json`, and never returned in raw form to the browser.
 - **Default Target Languages:** Korean (`ko`), English (`en`), Chinese (`zh`), Japanese (`ja`), French (`fr`), Spanish (`es`), and German (`de`) are built into the Settings and session dropdowns — plus `Custom...` accepts any ISO 639-1 language code.
+
+---
+
+## Standalone Windows Executable (Build & Distribution)
+
+You can package `audio2text` into a standalone Windows executable so others can run it **without installing Python or `uv`**.
+
+### Build the Executable (PyInstaller)
+
+```powershell
+# Recommended: fast-starting folder bundle + portable ZIP (~98 MB)
+powershell -ExecutionPolicy Bypass -File .\scripts\build_windows.ps1
+# Outputs:
+#   dist\audio2text\audio2text.exe
+#   dist\audio2text-windows-x64.zip
+
+# Optional: single standalone audio2text.exe file (no ZIP/folder needed, ~3–5s slower startup)
+powershell -ExecutionPolicy Bypass -File .\scripts\build_windows.ps1 -OneFile
+# Output:
+#   dist\audio2text.exe
+```
+
+### How to Distribute to Other Users
+
+- **Portable ZIP (`dist\audio2text-windows-x64.zip`) — Recommended:**
+  - Share the ZIP file directly (Google Drive, OneDrive, Slack, or **GitHub Releases**).
+  - *Note:* In `--onedir` mode, `dist\audio2text\audio2text.exe` requires its sibling `_internal` folder, so always distribute the full ZIP rather than copying the `.exe` alone.
+- **Single `.exe` (`-OneFile`):**
+  - Share `dist\audio2text.exe` directly — no extraction required.
+- **End-User Quick Start (3 Steps):**
+  1. Extract `audio2text-windows-x64.zip` and double-click **`audio2text.exe`**.
+  2. On first launch, if Windows SmartScreen ("Windows protected your PC") appears for an unsigned personal build, click **`More info` → `Run anyway`**.
+  3. Click **`Set API Key →`** in the top banner, paste your own OpenAI API key, and click **`Save`**.
+- **User Data Isolation:** The build never includes the developer's `.env.local` or meeting history. Each user's API key, settings, and history are stored privately in `%APPDATA%\audio2text\`.
 
 ### Default OpenAI Models
 
@@ -121,14 +165,14 @@ uv run audio2text-app --always-on-top --overlay --browser-fallback
 ### 2. CLI — Audio File Transcription (Phase 1)
 
 ```bash
-# Single file (hybrid auto mode, export TXT + SRT)
-uv run audio2text meeting.m4a --mode auto --lang auto --format txt,srt --output ./outputs
+# Single file (export TXT + SRT)
+uv run audio2text meeting.m4a --lang auto --format txt,srt --output ./outputs
 
-# Strictly offline local mode (specify Japanese)
-uv run audio2text meeting_ja.mp3 --mode local --lang ja --format json --output ./outputs
+# Specify Japanese source language with speaker diarization
+uv run audio2text meeting_ja.mp3 --lang ja --diarize --format json --output ./outputs
 
 # Batch-convert an entire folder
-uv run audio2text ./recordings --mode auto --format txt,srt
+uv run audio2text ./recordings --format txt,srt
 ```
 
 ### 3. Standalone Python Modules
@@ -142,18 +186,18 @@ samples, info = AudioLoader().load_pcm("meeting.mp3")
 
 # 2. STT Transcription (Phase 1)
 from audio2text import Transcriber, TranscribeConfig
-result = Transcriber(TranscribeConfig(mode="auto", language="en")).transcribe("meeting.m4a")
+result = Transcriber(TranscribeConfig.from_env(language="en")).transcribe("meeting.m4a")
 
 # 3. Translation (Phase 2)
 from audio2text.translator import create_translator
-translated = create_translator(mode="auto").translate_text(
+translated = create_translator().translate_text(
     "Let's confirm the launch date.",
     target_language="ko",
 )
 
 # 4. Meeting Notes Summarizer (Phase 2)
 from audio2text.summarizer import create_summarizer
-memo = create_summarizer(mode="auto").summarize(result, target_language="ko")
+memo = create_summarizer().summarize(result, target_language="ko", template="project_sync")
 print(memo.to_markdown())
 ```
 
