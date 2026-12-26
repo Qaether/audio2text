@@ -24,6 +24,9 @@ from audio2text.config import (
     DEFAULT_TARGET_LANGUAGE,
     DEFAULT_TARGET_LANGUAGE_PRESETS,
     TranscribeConfig,
+    mask_api_key,
+    remove_env_local_secret,
+    save_env_local_secret,
     validate_language_code,
 )
 from audio2text.diarization import DiarizerProvider, create_diarizer
@@ -108,6 +111,14 @@ class SettingsUpdateRequest(BaseModel):
     openai_summary_model: str | None = None
     vad_silence_seconds: float | None = None
     vad_max_utterance_seconds: float | None = None
+
+
+class ApiKeyUpdateRequest(BaseModel):
+    api_key: str = Field(..., min_length=1, max_length=512)
+
+
+class ApiKeyTestRequest(BaseModel):
+    api_key: str | None = Field(default=None, max_length=512)
 
 
 def create_app(
@@ -220,6 +231,7 @@ def create_app(
             "target_language_default": settings.target_language,
             "note_templates": list_note_templates(),
             "openai_configured": bool(cfg.openai_api_key),
+            "openai_key_masked": mask_api_key(cfg.openai_api_key),
             "meeting_active": session_manager.is_active,
             "active_models": {
                 "openai_stt": settings.openai_stt_model,
@@ -246,6 +258,7 @@ def create_app(
                 "settings": settings.to_dict(),
                 "presets": presets,
                 "openai_configured": bool(cfg.openai_api_key),
+                "openai_key_masked": mask_api_key(cfg.openai_api_key),
             }
         except Audio2TextError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -283,9 +296,68 @@ def create_app(
                 "settings": reset.to_dict(),
                 "presets": presets,
                 "openai_configured": bool(cfg.openai_api_key),
+                "openai_key_masked": mask_api_key(cfg.openai_api_key),
             }
         except Audio2TextError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.put("/api/settings/api-key")
+    async def save_api_key(req: ApiKeyUpdateRequest) -> dict[str, Any]:
+        try:
+            save_env_local_secret("OPENAI_API_KEY", req.api_key, env_dir=env_dir)
+            presets_cache.clear()
+            cfg = TranscribeConfig.from_env(env_dir=env_dir)
+            return {
+                "openai_configured": bool(cfg.openai_api_key),
+                "openai_key_masked": mask_api_key(cfg.openai_api_key),
+                "saved": True,
+            }
+        except Audio2TextError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/api/settings/api-key")
+    async def delete_api_key() -> dict[str, Any]:
+        try:
+            removed = remove_env_local_secret("OPENAI_API_KEY", env_dir=env_dir)
+            presets_cache.clear()
+            cfg = TranscribeConfig.from_env(env_dir=env_dir)
+            return {
+                "removed": removed,
+                "openai_configured": bool(cfg.openai_api_key),
+                "openai_key_masked": mask_api_key(cfg.openai_api_key),
+            }
+        except Audio2TextError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/settings/api-key/test")
+    async def test_api_key(req: ApiKeyTestRequest | None = None) -> dict[str, Any]:
+        candidate = (req.api_key or "").strip() if req is not None else ""
+        if not candidate:
+            cfg = TranscribeConfig.from_env(env_dir=env_dir)
+            candidate = (cfg.openai_api_key or "").strip()
+        if not candidate:
+            raise HTTPException(status_code=400, detail="No OpenAI API key provided or configured.")
+
+        def _probe() -> dict[str, Any]:
+            import httpx
+
+            try:
+                resp = httpx.get(
+                    "https://api.openai.com/v1/models",
+                    headers={"Authorization": f"Bearer {candidate}"},
+                    timeout=8.0,
+                )
+            except httpx.HTTPError as exc:
+                return {"ok": False, "detail": f"Network error reaching OpenAI API: {exc}"}
+            if resp.status_code == 200:
+                data = resp.json()
+                count = len(data.get("data", [])) if isinstance(data, dict) else 0
+                return {"ok": True, "model_count": count}
+            if resp.status_code == 401:
+                return {"ok": False, "detail": "Authentication failed (HTTP 401). Please check your API key."}
+            return {"ok": False, "detail": f"OpenAI API returned HTTP {resp.status_code}."}
+
+        return await asyncio.to_thread(_probe)
 
     @app.get("/api/devices")
     async def get_devices() -> dict[str, Any]:

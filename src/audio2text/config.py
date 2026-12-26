@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -53,6 +54,122 @@ def validate_language_code(language: str, *, allow_auto: bool = True) -> str:
     return normalized
 
 
+def get_default_data_dir() -> Path:
+    """Return the default directory for .env.local, settings, and history.
+
+    Uses the OS user-config directory when running as a packaged executable
+    (``sys.frozen``), and ``Path.cwd()`` in normal source/development runs.
+    """
+    if getattr(sys, "frozen", False):
+        if sys.platform == "win32":
+            base = Path(os.environ.get("APPDATA") or Path.home())
+        elif sys.platform == "darwin":
+            base = Path.home() / "Library" / "Application Support"
+        else:
+            base = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
+        return base / "audio2text"
+    return Path.cwd()
+
+
+def mask_api_key(api_key: str | None) -> str | None:
+    """Return a non-sensitive masked hint for UI display (never the raw key)."""
+    cleaned = (api_key or "").strip()
+    if not cleaned:
+        return None
+    if len(cleaned) <= 8:
+        return "••••"
+    return f"{cleaned[:4]}••••{cleaned[-4:]}"
+
+
+def _resolve_env_local_path(env_dir: str | Path | None = None) -> Path:
+    base_dir = Path(env_dir) if env_dir is not None else get_default_data_dir()
+    return base_dir / ".env.local"
+
+
+def save_env_local_secret(
+    key: str,
+    value: str,
+    *,
+    env_dir: str | Path | None = None,
+) -> Path:
+    """Atomically write or update a single secret key in `.env.local` while preserving other lines."""
+    clean_key = (key or "").strip()
+    if not clean_key or not re.match(r"^[A-Z0-9_]+$", clean_key):
+        raise ConfigError(f"Invalid environment variable name: '{key}'")
+    clean_val = (value or "").strip()
+    if not clean_val:
+        raise ConfigError(f"{clean_key} cannot be empty.")
+    if "\n" in clean_val or "\r" in clean_val:
+        raise ConfigError(f"{clean_key} must be a single line without line breaks.")
+
+    env_path = _resolve_env_local_path(env_dir)
+    try:
+        env_path.parent.mkdir(parents=True, exist_ok=True)
+        existing_lines = (
+            env_path.read_text(encoding="utf-8").splitlines()
+            if env_path.is_file()
+            else []
+        )
+    except OSError as exc:
+        raise ConfigError(f"Failed to read {env_path}: {exc}") from exc
+
+    key_re = re.compile(rf"^\s*(?:export\s+)?{re.escape(clean_key)}\s*=")
+    new_line = f"{clean_key}={clean_val}"
+    updated_lines: list[str] = []
+    replaced = False
+    for line in existing_lines:
+        if key_re.match(line):
+            if not replaced:
+                updated_lines.append(new_line)
+                replaced = True
+            continue
+        updated_lines.append(line)
+    if not replaced:
+        updated_lines.append(new_line)
+
+    tmp_path = env_path.with_suffix(".local.tmp")
+    try:
+        tmp_path.write_text("\n".join(updated_lines) + "\n", encoding="utf-8")
+        tmp_path.replace(env_path)
+    except OSError as exc:
+        raise ConfigError(f"Failed to save {env_path}: {exc}") from exc
+    return env_path
+
+
+def remove_env_local_secret(
+    key: str,
+    *,
+    env_dir: str | Path | None = None,
+) -> bool:
+    """Remove a single secret key from `.env.local` if present."""
+    clean_key = (key or "").strip()
+    if not clean_key or not re.match(r"^[A-Z0-9_]+$", clean_key):
+        raise ConfigError(f"Invalid environment variable name: '{key}'")
+
+    env_path = _resolve_env_local_path(env_dir)
+    if not env_path.is_file():
+        return False
+
+    try:
+        existing_lines = env_path.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        raise ConfigError(f"Failed to read {env_path}: {exc}") from exc
+
+    key_re = re.compile(rf"^\s*(?:export\s+)?{re.escape(clean_key)}\s*=")
+    kept = [line for line in existing_lines if not key_re.match(line)]
+    if len(kept) == len(existing_lines):
+        return False
+
+    tmp_path = env_path.with_suffix(".local.tmp")
+    try:
+        content = ("\n".join(kept) + "\n") if kept else ""
+        tmp_path.write_text(content, encoding="utf-8")
+        tmp_path.replace(env_path)
+    except OSError as exc:
+        raise ConfigError(f"Failed to update {env_path}: {exc}") from exc
+    return True
+
+
 def load_env_values(env_dir: str | Path | None = None) -> dict[str, str]:
     """Load values from `.env`, `.env.local`, and OS environment by precedence.
 
@@ -61,7 +178,7 @@ def load_env_values(env_dir: str | Path | None = None) -> dict[str, str]:
     2. `.env.local`
     3. `.env`
     """
-    base_dir = Path(env_dir) if env_dir is not None else Path.cwd()
+    base_dir = Path(env_dir) if env_dir is not None else get_default_data_dir()
     merged: dict[str, str] = {}
 
     for filename in (".env", ".env.local"):

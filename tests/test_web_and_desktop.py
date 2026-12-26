@@ -672,3 +672,80 @@ def test_desktop_bridge_save_text_file_and_sanitize(tmp_path: Path) -> None:
     bridge.attach_window(win_cancel)
     res_cancel = bridge.save_text_file("notes.md", "# Hello")
     assert res_cancel == {"saved": False, "cancelled": True}
+
+
+def test_api_key_env_local_management_and_masking(
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
+    import httpx
+
+    from audio2text.config import mask_api_key
+
+    # Ensure OS env does not shadow tmp_path/.env.local during this test
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    assert mask_api_key(None) is None
+    assert mask_api_key("short") == "••••"
+    assert mask_api_key("sk-test-1234567890abcd") == "sk-t••••abcd"
+
+    env_local = tmp_path / ".env.local"
+    env_local.write_text("# User comment\nAUDIO2TEXT_LANGUAGE=ko\n", encoding="utf-8")
+    settings_path = tmp_path / "settings.json"
+
+    app = create_app(
+        env_dir=str(tmp_path),
+        settings_store=SettingsStore(storage_path=settings_path, env_dir=tmp_path),
+        history_store=HistoryStore(storage_dir=tmp_path / "history"),
+    )
+
+    with TestClient(app) as client:
+        # Initially unconfigured
+        health = client.get("/api/health").json()
+        assert health["openai_configured"] is False
+        assert health["openai_key_masked"] is None
+
+        # Save key via PUT /api/settings/api-key -> writes .env.local only, preserves other lines
+        fake_key = "sk-proj-examplekey9876"
+        put_res = client.put("/api/settings/api-key", json={"api_key": fake_key})
+        assert put_res.status_code == 200
+        put_body = put_res.json()
+        assert put_body["openai_configured"] is True
+        assert put_body["openai_key_masked"] == "sk-p••••9876"
+        assert fake_key not in str(put_body)
+
+        env_text = env_local.read_text(encoding="utf-8")
+        assert "# User comment" in env_text
+        assert "AUDIO2TEXT_LANGUAGE=ko" in env_text
+        assert f"OPENAI_API_KEY={fake_key}" in env_text
+        if settings_path.is_file():
+            assert fake_key not in settings_path.read_text(encoding="utf-8")
+
+        # GET /api/settings returns masked hint only, never raw key
+        set_body = client.get("/api/settings?probe_openai=false").json()
+        assert set_body["openai_configured"] is True
+        assert set_body["openai_key_masked"] == "sk-p••••9876"
+        assert fake_key not in str(set_body)
+
+        # POST /api/settings/api-key/test (mocked httpx.get)
+        class _FakeResp:
+            status_code = 200
+
+            def json(self) -> dict[str, Any]:
+                return {"data": [{"id": "gpt-transcribe"}, {"id": "gpt-6-luna"}]}
+
+        monkeypatch.setattr(httpx, "get", lambda *a, **kw: _FakeResp())
+        test_res = client.post("/api/settings/api-key/test", json={})
+        assert test_res.status_code == 200
+        assert test_res.json() == {"ok": True, "model_count": 2}
+
+        # Reject multiline injection
+        bad_res = client.put("/api/settings/api-key", json={"api_key": "sk-abc\nEVIL=1"})
+        assert bad_res.status_code == 400
+
+        # DELETE /api/settings/api-key removes key from .env.local
+        del_res = client.delete("/api/settings/api-key")
+        assert del_res.status_code == 200
+        assert del_res.json()["removed"] is True
+        assert del_res.json()["openai_configured"] is False
+        assert "OPENAI_API_KEY" not in env_local.read_text(encoding="utf-8")
+        assert "AUDIO2TEXT_LANGUAGE=ko" in env_local.read_text(encoding="utf-8")

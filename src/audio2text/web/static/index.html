@@ -66,6 +66,14 @@
       </div>
     </header>
 
+    <div class="onboarding-banner hidden" id="apiKeyBanner" role="alert">
+      <div class="onboarding-banner-text">
+        <strong>OpenAI API Key Required</strong>
+        <span>Add your OpenAI API key to enable live transcription, real-time translation, and meeting notes.</span>
+      </div>
+      <button type="button" class="primary-btn compact-btn" id="openApiKeySettingsBtn">Set API Key &#8594;</button>
+    </div>
+
     <div class="toast-bar hidden" id="noticeBar" role="status" aria-live="polite"></div>
 
     <!-- Tab 1: Live Meeting -->
@@ -271,8 +279,31 @@
 
         <p class="settings-hint">
           Choose from recommended presets, live models from your OpenAI account, or select <strong>Custom...</strong> to enter any model or ISO 639-1 language code.
-          Saved changes take effect immediately without restarting the server. (Your <code>OPENAI_API_KEY</code> is only read from <code>.env.local</code> or system environment variables.)
+          Saved changes take effect immediately without restarting the server.
         </p>
+
+        <h3 class="section-title">
+          OpenAI API Key
+          <span class="status-pill api-key-status" id="apiKeyStatusBadge">Checking...</span>
+        </h3>
+        <div class="api-key-box">
+          <div class="api-key-row">
+            <input
+              type="password"
+              id="apiKeyInput"
+              class="api-key-input"
+              placeholder="Paste your OpenAI API key (sk-...)"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button type="button" class="primary-btn compact-btn" id="saveApiKeyBtn">Save</button>
+            <button type="button" class="ghost-btn compact-btn" id="testApiKeyBtn">Test Connection</button>
+            <button type="button" class="ghost-btn compact-btn danger-ghost-btn" id="removeApiKeyBtn">Remove</button>
+          </div>
+          <p class="api-key-note">
+            Saved exclusively to local <code>.env.local</code> (excluded from Git and never stored in <code>settings.json</code>). Changes apply immediately without restarting.
+          </p>
+        </div>
 
         <h3 class="section-title">OpenAI Cloud Models <span class="inline-note" id="openaiModelsNote"></span></h3>
         <div class="grid-form">

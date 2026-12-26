@@ -44,6 +44,13 @@
   const resetSettingsBtn = document.getElementById("resetSettingsBtn");
   const refreshModelsBtn = document.getElementById("refreshModelsBtn");
   const openaiModelsNote = document.getElementById("openaiModelsNote");
+  const apiKeyBanner = document.getElementById("apiKeyBanner");
+  const openApiKeySettingsBtn = document.getElementById("openApiKeySettingsBtn");
+  const apiKeyStatusBadge = document.getElementById("apiKeyStatusBadge");
+  const apiKeyInput = document.getElementById("apiKeyInput");
+  const saveApiKeyBtn = document.getElementById("saveApiKeyBtn");
+  const testApiKeyBtn = document.getElementById("testApiKeyBtn");
+  const removeApiKeyBtn = document.getElementById("removeApiKeyBtn");
 
   const CUSTOM_VALUE = "__custom__";
   let cachedPresets = null;
@@ -756,15 +763,15 @@
     populateGroupedSelect("setOpenaiStt", "setOpenaiSttCustom", settings.openai_stt_model, [
       { label: "Recommended STT Models", items: p.openai_stt_recommended || p.openai_stt || [] },
       { label: "Your OpenAI Account Models", items: p.openai_stt_live || [] },
-    ], formatModelLabel);
+    ]);
     populateGroupedSelect("setOpenaiTranslate", "setOpenaiTranslateCustom", settings.openai_translate_model, [
       { label: "Recommended Translation LLMs", items: p.openai_translate_recommended || p.openai_translate || [] },
       { label: "Your OpenAI Account Models", items: p.openai_chat_live || [] },
-    ], formatModelLabel);
+    ]);
     populateGroupedSelect("setOpenaiSummary", "setOpenaiSummaryCustom", settings.openai_summary_model, [
       { label: "Recommended Meeting Notes LLMs", items: p.openai_summary_recommended || p.openai_summary || [] },
       { label: "Your OpenAI Account Models", items: p.openai_chat_live || [] },
-    ], formatModelLabel);
+    ]);
 
     populateGroupedSelect("setSourceLang", "setSourceLangCustom", settings.source_language, [
       { label: "", items: sourceLangs },
@@ -802,6 +809,146 @@
     renderModelBadge(settings);
   }
 
+  const MASKED_KEY_SENTINEL = "********************";
+
+  function updateApiKeyUI(configured, masked) {
+    if (apiKeyBanner) {
+      apiKeyBanner.classList.toggle("hidden", Boolean(configured));
+    }
+    if (apiKeyStatusBadge) {
+      apiKeyStatusBadge.classList.toggle("ok", Boolean(configured));
+      apiKeyStatusBadge.classList.toggle("missing", !configured);
+      apiKeyStatusBadge.textContent = configured ? "Configured" : "Not configured";
+      if (configured && masked) {
+        apiKeyStatusBadge.title = `Active key: ${masked}`;
+      }
+    }
+    if (apiKeyInput) {
+      if (configured) {
+        if (!apiKeyInput.value || apiKeyInput.value === MASKED_KEY_SENTINEL) {
+          apiKeyInput.type = "text";
+          apiKeyInput.value = MASKED_KEY_SENTINEL;
+        }
+      } else if (apiKeyInput.value === MASKED_KEY_SENTINEL) {
+        apiKeyInput.value = "";
+        apiKeyInput.type = "password";
+      }
+    }
+    if (removeApiKeyBtn) {
+      removeApiKeyBtn.disabled = !configured;
+    }
+  }
+
+  if (apiKeyInput) {
+    apiKeyInput.addEventListener("focus", () => {
+      if (apiKeyInput.value === MASKED_KEY_SENTINEL) {
+        apiKeyInput.value = "";
+        apiKeyInput.type = "password";
+      }
+    });
+    apiKeyInput.addEventListener("blur", () => {
+      if (!apiKeyInput.value.trim() && apiKeyStatusBadge && apiKeyStatusBadge.classList.contains("ok")) {
+        apiKeyInput.type = "text";
+        apiKeyInput.value = MASKED_KEY_SENTINEL;
+      }
+    });
+  }
+
+  if (openApiKeySettingsBtn) {
+    openApiKeySettingsBtn.addEventListener("click", () => {
+      if (document.body.classList.contains("overlay-mode")) {
+        setOverlayMode(false);
+      }
+      switchTab("settings");
+      if (apiKeyInput) apiKeyInput.focus();
+    });
+  }
+
+  if (saveApiKeyBtn && apiKeyInput) {
+    saveApiKeyBtn.addEventListener("click", async () => {
+      const keyVal = apiKeyInput.value.trim();
+      if (!keyVal || keyVal === MASKED_KEY_SENTINEL) {
+        showNotice("Please enter a new OpenAI API key to save.");
+        apiKeyInput.focus();
+        return;
+      }
+      saveApiKeyBtn.disabled = true;
+      try {
+        const res = await fetch("/api/settings/api-key", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ api_key: keyVal }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Failed to save API key");
+        apiKeyInput.type = "text";
+        apiKeyInput.value = MASKED_KEY_SENTINEL;
+        updateApiKeyUI(data.openai_configured, data.openai_key_masked);
+        showNotice("OpenAI API key saved to .env.local.");
+        await loadHealth();
+        await loadSettings(false, true, true);
+      } catch (err) {
+        showNotice(err.message);
+      } finally {
+        saveApiKeyBtn.disabled = false;
+      }
+    });
+  }
+
+  if (testApiKeyBtn) {
+    testApiKeyBtn.addEventListener("click", async () => {
+      const rawInput = apiKeyInput ? apiKeyInput.value.trim() : "";
+      const candidate = rawInput && rawInput !== MASKED_KEY_SENTINEL ? rawInput : "";
+      testApiKeyBtn.disabled = true;
+      const prev = testApiKeyBtn.textContent;
+      testApiKeyBtn.textContent = "Testing...";
+      try {
+        const res = await fetch("/api/settings/api-key/test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ api_key: candidate || null }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "API key test failed");
+        if (data.ok) {
+          showNotice(`OpenAI API connected (${data.model_count || 0} models available).`);
+        } else {
+          showNotice(data.detail || "OpenAI API connection failed.");
+        }
+      } catch (err) {
+        showNotice(err.message);
+      } finally {
+        testApiKeyBtn.textContent = prev;
+        testApiKeyBtn.disabled = false;
+      }
+    });
+  }
+
+  if (removeApiKeyBtn) {
+    removeApiKeyBtn.addEventListener("click", async () => {
+      if (!window.confirm("Remove OPENAI_API_KEY from local .env.local?")) return;
+      removeApiKeyBtn.disabled = true;
+      try {
+        const res = await fetch("/api/settings/api-key", { method: "DELETE" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Failed to remove API key");
+        if (apiKeyInput && !data.openai_configured) {
+          apiKeyInput.value = "";
+          apiKeyInput.type = "password";
+        }
+        updateApiKeyUI(data.openai_configured, data.openai_key_masked);
+        showNotice(
+          data.openai_configured
+            ? "Removed from .env.local (still active via OS environment variable)."
+            : "OpenAI API key removed."
+        );
+        await loadHealth();
+      } catch (err) {
+        showNotice(err.message);
+      }
+    });
+  }
+
   async function loadSettings(syncTabDefaults = false, probeOpenai = true, forceRefresh = false) {
     try {
       const params = new URLSearchParams({
@@ -814,6 +961,7 @@
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Failed to load settings");
       populateSettingsUI(data.settings, data.presets, syncTabDefaults);
+      updateApiKeyUI(data.openai_configured, data.openai_key_masked);
       settingsStatus.textContent = "Active";
     } catch (err) {
       settingsStatus.textContent = "Load Error";
@@ -946,6 +1094,7 @@
       const label = `Connected (${data.platform} · ${apiState})`;
       envStatusTooltip.dataset.tooltip = label;
       envStatusTooltip.setAttribute("aria-label", label);
+      updateApiKeyUI(data.openai_configured, data.openai_key_masked);
       populateNoteTemplateSelects(data.note_templates);
     } catch {
       envStatusTooltip.dataset.tooltip = "Server unreachable";
