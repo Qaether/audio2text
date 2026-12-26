@@ -20,6 +20,7 @@ from audio2text.config import (
     DEFAULT_TARGET_LANGUAGE_PRESETS,
     LANGUAGE_LABELS,
     TranscribeConfig,
+    get_default_data_dir,
     load_env_values,
     validate_language_code,
 )
@@ -307,7 +308,7 @@ class SettingsStore:
         *,
         env_dir: str | Path | None = None,
     ) -> None:
-        self._env_dir = Path(env_dir) if env_dir is not None else Path.cwd()
+        self._env_dir = Path(env_dir) if env_dir is not None else get_default_data_dir()
         self._path = (
             Path(storage_path)
             if storage_path is not None

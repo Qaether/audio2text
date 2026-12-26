@@ -29,15 +29,25 @@ from audio2text.web.server import create_app
 logger = logging.getLogger(__name__)
 _INVALID_FILENAME_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
 _WINDOWS_APP_USER_MODEL_ID = "Qaether.audio2text.Desktop"
-_STATIC_ASSETS_DIR = Path(__file__).resolve().parent.parent / "web" / "static"
+
+
+def _resolve_static_assets_dir() -> Path:
+    """Resolve static icon assets in both source and PyInstaller frozen bundles."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if getattr(sys, "frozen", False) and meipass:
+        bundled = Path(meipass) / "audio2text" / "web" / "static"
+        if bundled.is_dir():
+            return bundled
+    return Path(__file__).resolve().parent.parent / "web" / "static"
 
 
 def resolve_app_icon_path() -> Path | None:
     """Return the platform-appropriate app icon path (.ico on Windows, .png elsewhere)."""
+    static_dir = _resolve_static_assets_dir()
     candidates = (
-        (_STATIC_ASSETS_DIR / "icon.ico", _STATIC_ASSETS_DIR / "icon.png")
+        (static_dir / "icon.ico", static_dir / "icon.png")
         if sys.platform == "win32"
-        else (_STATIC_ASSETS_DIR / "icon.png", _STATIC_ASSETS_DIR / "icon.ico")
+        else (static_dir / "icon.png", static_dir / "icon.ico")
     )
     for path in candidates:
         if path.is_file():

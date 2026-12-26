@@ -9,6 +9,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from audio2text.config import get_default_data_dir
 from audio2text.exceptions import HistoryError
 from audio2text.history.models import MeetingRecord, MeetingRecordSummary
 
@@ -28,7 +29,11 @@ class HistoryStore:
     """Standalone local JSON file store for saving, searching, and editing meeting history."""
 
     def __init__(self, storage_dir: str | Path | None = None) -> None:
-        self._dir = Path(storage_dir) if storage_dir is not None else Path.cwd() / DEFAULT_HISTORY_DIR
+        self._dir = (
+            Path(storage_dir)
+            if storage_dir is not None
+            else get_default_data_dir() / DEFAULT_HISTORY_DIR
+        )
         self._lock = threading.Lock()
 
     @property

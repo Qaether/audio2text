@@ -44,7 +44,17 @@ from audio2text.summarizer import SummarizerProvider, create_summarizer, list_no
 from audio2text.translator import TranslationProvider, create_translator
 from audio2text.web.session import MeetingSessionManager
 
-_STATIC_DIR = Path(__file__).parent / "static"
+def _resolve_static_dir() -> Path:
+    """Resolve web static assets in both source and PyInstaller frozen bundles."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if getattr(sys, "frozen", False) and meipass:
+        bundled = Path(meipass) / "audio2text" / "web" / "static"
+        if bundled.is_dir():
+            return bundled
+    return Path(__file__).parent / "static"
+
+
+_STATIC_DIR = _resolve_static_dir()
 logger = logging.getLogger(__name__)
 _ALLOWED_LOCAL_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1", "testserver"})
 DEFAULT_MAX_UPLOAD_BYTES = 500 * 1024 * 1024  # 500 MB
