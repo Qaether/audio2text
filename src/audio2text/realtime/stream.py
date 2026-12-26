@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import queue
 import threading
 import time
@@ -55,6 +56,7 @@ class RealtimeTranscriber:
         vad_pre_roll_seconds: float = 0.20,
         vad_overlap_seconds: float = 0.15,
         on_segment: Callable[[RealtimeTranscriptEvent], None] | None = None,
+        on_level: Callable[[AudioChannel, float], None] | None = None,
         on_error: Callable[[Exception], None] | None = None,
     ) -> None:
         self._capture = capture_backend
@@ -69,7 +71,9 @@ class RealtimeTranscriber:
             "overlap_seconds": vad_overlap_seconds,
         }
         self._on_segment = on_segment
+        self._on_level = on_level
         self._on_error = on_error
+        self._last_level_emit: float = 0.0
 
         self._vads: dict[AudioChannel, EnergyVAD] = {}
         self._utterance_start: dict[AudioChannel, float] = {}
@@ -102,6 +106,16 @@ class RealtimeTranscriber:
         return vad
 
     def _on_audio_chunk(self, chunk: RealtimeAudioChunk) -> None:
+        if self._on_level is not None:
+            now = time.monotonic()
+            if (now - self._last_level_emit) >= 0.12:
+                self._last_level_emit = now
+                rms = EnergyVAD.compute_rms(chunk.samples)
+                level = 0.0 if rms <= 1e-5 else max(0.0, min(1.0, (20.0 * math.log10(rms) + 60.0) / 54.0))
+                try:
+                    self._on_level(chunk.channel, level)
+                except Exception as exc:
+                    logger.debug("Error in on_level callback: %s", exc)
         vad = self._get_vad(chunk.channel, chunk.sample_rate)
         if chunk.channel not in self._utterance_start and EnergyVAD.compute_rms(chunk.samples) >= vad.energy_threshold:
             self._utterance_start[chunk.channel] = chunk.timestamp

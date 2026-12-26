@@ -101,6 +101,11 @@
             <select id="liveTargetLang"></select>
             <input type="text" id="liveTargetLangCustom" class="custom-model-input hidden" placeholder="ISO 639-1 (e.g. pt)" maxlength="2" />
           </label>
+          <label>
+            Note Template
+            <select id="liveNoteTemplate"></select>
+            <input type="text" id="liveNoteTemplateCustom" class="custom-model-input hidden" placeholder="Custom style (e.g. Executive Brief)" />
+          </label>
           <label class="checkbox-label">
             <input type="checkbox" id="liveTranslate" checked />
             Enable Live Translation
@@ -111,6 +116,12 @@
           <button class="primary-btn" id="startMeetingBtn">Start Meeting</button>
           <button class="danger-btn" id="stopMeetingBtn" disabled>Stop &amp; Generate Notes</button>
           <span class="status-pill" id="meetingStatus">Idle</span>
+          <div class="audio-meter-wrap hidden has-tooltip" id="audioMeterWrap" data-tooltip="Live Input Audio Level" aria-label="Live input audio level">
+            <span class="rec-timer" id="recordingTimer">00:00</span>
+            <div class="audio-meter-track">
+              <div class="audio-meter-fill" id="audioLevelBar"></div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -122,8 +133,13 @@
               <button class="ghost-btn" id="clearLiveBtn">Clear Feed</button>
             </div>
           </div>
-          <div class="caption-feed" id="captionFeed">
-            <p class="empty-hint">Start a meeting to view live speech recognition and real-time translations here.</p>
+          <div class="caption-feed-wrap">
+            <div class="caption-feed" id="captionFeed">
+              <p class="empty-hint">Start a meeting to view live speech recognition and real-time translations here.</p>
+            </div>
+            <button type="button" class="jump-latest-btn hidden" id="jumpLatestBtn" aria-label="Jump to latest captions">
+              &#8595; Latest
+            </button>
           </div>
         </section>
 
@@ -157,6 +173,11 @@
             Target Language
             <select id="fileTargetLang"></select>
             <input type="text" id="fileTargetLangCustom" class="custom-model-input hidden" placeholder="ISO 639-1 (e.g. pt)" maxlength="2" />
+          </label>
+          <label>
+            Note Template
+            <select id="fileNoteTemplate"></select>
+            <input type="text" id="fileNoteTemplateCustom" class="custom-model-input hidden" placeholder="Custom style (e.g. Executive Brief)" />
           </label>
           <label class="checkbox-label">
             <input type="checkbox" id="fileTranslate" />

@@ -130,6 +130,7 @@ class MeetingSessionManager:
         self._enable_translation: bool = True
         self._target_language: str = DEFAULT_TARGET_LANGUAGE
         self._title: str = "Live Meeting"
+        self._note_template: str = "standard"
         self._mode: str = "auto"
         self._source: CaptureSource = "mic"
         self._next_entry_id: int = 1
@@ -420,6 +421,9 @@ class MeetingSessionManager:
         if text:
             self._broadcast({"type": "partial", "data": {"channel": channel, "text": text}})
 
+    def _handle_level(self, channel: AudioChannel, level: float) -> None:
+        self._broadcast({"type": "level", "data": {"channel": channel, "level": round(level, 3)}})
+
     def _handle_error(self, exc: Exception) -> None:
         self._broadcast({"type": "error", "message": str(exc)})
 
@@ -433,6 +437,7 @@ class MeetingSessionManager:
         speaker_count: int = 1,
         vad_eagerness: str | None = None,
         title: str = "Live Meeting",
+        note_template: str = "standard",
         mic_device: int | str | None = None,
         loopback_device: int | str | None = None,
     ) -> dict[str, Any]:
@@ -493,6 +498,7 @@ class MeetingSessionManager:
                     vad_eagerness=resolved_eagerness,
                     on_segment=self._handle_segment,
                     on_partial=self._handle_partial,
+                    on_level=self._handle_level,
                     on_error=self._handle_error,
                 )
             else:
@@ -503,6 +509,7 @@ class MeetingSessionManager:
                     vad_silence_seconds=settings.vad_silence_seconds,
                     vad_max_utterance_seconds=settings.vad_max_utterance_seconds,
                     on_segment=self._handle_segment,
+                    on_level=self._handle_level,
                     on_error=self._handle_error,
                 )
 
@@ -515,6 +522,7 @@ class MeetingSessionManager:
                 self._enable_translation = enable_translation
                 self._target_language = norm_target
                 self._title = title.strip() or "Live Meeting"
+                self._note_template = (note_template or "standard").strip() or "standard"
                 self._mode = "openai"
                 self._source = source
                 self._next_entry_id = 1
@@ -543,6 +551,7 @@ class MeetingSessionManager:
                         vad_silence_seconds=settings.vad_silence_seconds,
                         vad_max_utterance_seconds=settings.vad_max_utterance_seconds,
                         on_segment=self._handle_segment,
+                        on_level=self._handle_level,
                         on_error=self._handle_error,
                     )
                     with self._lock:
@@ -574,6 +583,7 @@ class MeetingSessionManager:
         status_payload = {
             "active": True,
             "title": self._title,
+            "note_template": self._note_template,
             "source": source,
             "language": norm_lang,
             "target_language": norm_target,
@@ -588,7 +598,12 @@ class MeetingSessionManager:
         self._broadcast({"type": "status", "data": status_payload})
         return status_payload
 
-    def stop_meeting(self, *, generate_memo: bool = True) -> dict[str, Any]:
+    def stop_meeting(
+        self,
+        *,
+        generate_memo: bool = True,
+        note_template: str | None = None,
+    ) -> dict[str, Any]:
         """Stop the active meeting, wait for in-flight translations, and generate meeting notes."""
         with self._lock:
             streamer = self._streamer
@@ -596,6 +611,10 @@ class MeetingSessionManager:
             executor = self._translation_executor
             title = self._title
             target_language = self._target_language
+            resolved_template = (
+                (note_template or "").strip() or self._note_template or "standard"
+            )
+            self._note_template = resolved_template
 
         if streamer is None:
             raise AudioCaptureError("No active meeting session to stop.")
@@ -626,6 +645,7 @@ class MeetingSessionManager:
                     target_language=target_language,
                     title=title,
                     translated_segments=translated_segments or None,
+                    template=resolved_template,
                 )
                 with self._lock:
                     self._last_memo = memo
@@ -666,6 +686,7 @@ class MeetingSessionManager:
             return {
                 "active": self._streamer is not None and self._streamer.is_running,
                 "title": self._title,
+                "note_template": self._note_template,
                 "source": self._source,
                 "mode": self._mode,
                 "target_language": self._target_language,

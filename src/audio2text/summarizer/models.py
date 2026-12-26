@@ -53,6 +53,7 @@ class MeetingMemo:
     language: str = "ko"
     provider: str = ""
     model: str = ""
+    template: str = "standard"
     duration: float = 0.0
     created_at: str = field(
         default_factory=lambda: datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
@@ -67,6 +68,7 @@ class MeetingMemo:
             f"- **Created:** {self.created_at}",
             f"- **Duration:** {mins}m {secs}s",
             f"- **Language:** `{self.language}`",
+            f"- **Template:** `{self.template or 'standard'}`",
             f"- **Engine:** `{self.provider}` ({self.model})",
             "",
             "## Summary",
@@ -125,6 +127,7 @@ class MeetingMemo:
             "language": self.language,
             "provider": self.provider,
             "model": self.model,
+            "template": self.template,
             "duration": self.duration,
             "created_at": self.created_at,
             "markdown": self.to_markdown(),
@@ -141,6 +144,7 @@ class MeetingMemo:
             language=str(data.get("language", "ko")),
             provider=str(data.get("provider", "")),
             model=str(data.get("model", "")),
+            template=str(data.get("template", "standard") or "standard"),
             duration=float(data.get("duration", 0.0)),
             created_at=str(data.get("created_at", "")),
         )

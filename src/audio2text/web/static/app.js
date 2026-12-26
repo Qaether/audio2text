@@ -7,7 +7,11 @@
   const startBtn = document.getElementById("startMeetingBtn");
   const stopBtn = document.getElementById("stopMeetingBtn");
   const meetingStatus = document.getElementById("meetingStatus");
+  const audioMeterWrap = document.getElementById("audioMeterWrap");
+  const recordingTimer = document.getElementById("recordingTimer");
+  const audioLevelBar = document.getElementById("audioLevelBar");
   const captionFeed = document.getElementById("captionFeed");
+  const jumpLatestBtn = document.getElementById("jumpLatestBtn");
   const liveMemoViewer = document.getElementById("liveMemoViewer");
   const copyLiveMemoBtn = document.getElementById("copyLiveMemoBtn");
   const downloadLiveMemoBtn = document.getElementById("downloadLiveMemoBtn");
@@ -40,8 +44,10 @@
     { selectId: "setTargetLang", customId: "setTargetLangCustom" },
     { selectId: "liveSourceLang", customId: "liveSourceLangCustom" },
     { selectId: "liveTargetLang", customId: "liveTargetLangCustom" },
+    { selectId: "liveNoteTemplate", customId: "liveNoteTemplateCustom" },
     { selectId: "fileSourceLang", customId: "fileSourceLangCustom" },
     { selectId: "fileTargetLang", customId: "fileTargetLangCustom" },
+    { selectId: "fileNoteTemplate", customId: "fileNoteTemplateCustom" },
   ];
 
   const MODEL_HINTS = {
@@ -80,9 +86,58 @@
 
   let ws = null;
   let meetingActive = false;
+  let liveAutoScroll = true;
+  const AUTO_SCROLL_THRESHOLD_PX = 48;
   let lastLiveMemoMarkdown = "";
   let lastFileExports = null;
   let lastFileStem = "transcript";
+
+  function isNearBottom(el) {
+    return el.scrollHeight - el.scrollTop - el.clientHeight <= AUTO_SCROLL_THRESHOLD_PX;
+  }
+
+  function resetLiveAutoScroll() {
+    liveAutoScroll = true;
+    if (jumpLatestBtn) {
+      jumpLatestBtn.classList.add("hidden");
+      jumpLatestBtn.textContent = "\u2193 Latest";
+    }
+  }
+
+  function scrollFeedIfFollowing(container, hasNewContent = false) {
+    if (container !== captionFeed) {
+      container.scrollTop = container.scrollHeight;
+      return;
+    }
+    if (liveAutoScroll) {
+      container.scrollTop = container.scrollHeight;
+    } else if (jumpLatestBtn) {
+      jumpLatestBtn.classList.remove("hidden");
+      if (hasNewContent) {
+        jumpLatestBtn.textContent = "\u2193 New captions";
+      }
+    }
+  }
+
+  if (captionFeed) {
+    captionFeed.addEventListener("scroll", () => {
+      const atBottom = isNearBottom(captionFeed);
+      liveAutoScroll = atBottom;
+      if (jumpLatestBtn) {
+        jumpLatestBtn.classList.toggle("hidden", atBottom);
+        if (atBottom) {
+          jumpLatestBtn.textContent = "\u2193 Latest";
+        }
+      }
+    });
+  }
+
+  if (jumpLatestBtn) {
+    jumpLatestBtn.addEventListener("click", () => {
+      resetLiveAutoScroll();
+      captionFeed.scrollTo({ top: captionFeed.scrollHeight, behavior: "smooth" });
+    });
+  }
 
   function showNotice(msg) {
     noticeBar.textContent = msg;
@@ -169,7 +224,7 @@
     }
 
     container.appendChild(item);
-    container.scrollTop = container.scrollHeight;
+    scrollFeedIfFollowing(container, true);
   }
 
   function clearPartialCaption() {
@@ -201,7 +256,7 @@
     }
     const body = item.querySelector('[data-role="partial-text"]');
     if (body) body.textContent = data.text;
-    captionFeed.scrollTop = captionFeed.scrollHeight;
+    scrollFeedIfFollowing(captionFeed, false);
   }
 
   function applyIncrementalTranslation(data) {
@@ -223,7 +278,7 @@
       const origEl = item.querySelector(".original-text");
       if (origEl) origEl.className = "translated-text";
     }
-    captionFeed.scrollTop = captionFeed.scrollHeight;
+    scrollFeedIfFollowing(captionFeed, false);
   }
 
   function applyRefinedTranslation(data) {
@@ -268,7 +323,7 @@
         if (absorbed) absorbed.remove();
       });
     }
-    captionFeed.scrollTop = captionFeed.scrollHeight;
+    scrollFeedIfFollowing(captionFeed, false);
   }
 
   function downloadText(filename, content) {
@@ -472,6 +527,7 @@
   function resetLiveViewUI() {
     captionFeed.innerHTML =
       '<p class="empty-hint">Start a meeting to view live speech recognition and real-time translations here.</p>';
+    resetLiveAutoScroll();
     setLiveMemo("");
     liveMemoViewer.textContent =
       "Structured summary, key points, decisions, and action items will appear here when the meeting ends.";
@@ -551,6 +607,26 @@
     setOverlayMode(!document.body.classList.contains("overlay-mode"));
   });
 
+  const DEFAULT_NOTE_TEMPLATES = [
+    { id: "standard", label: "Standard Meeting" },
+    { id: "daily_standup", label: "Daily Standup" },
+    { id: "project_sync", label: "Project Sync" },
+    { id: "client_call", label: "Client / Sales Call" },
+    { id: "lecture", label: "Lecture / Study" },
+  ];
+
+  function populateNoteTemplateSelects(templates) {
+    const list = Array.isArray(templates) && templates.length > 0 ? templates : DEFAULT_NOTE_TEMPLATES;
+    const ids = list.map((t) => t.id);
+    const labelMap = {};
+    list.forEach((t) => {
+      labelMap[t.id] = t.label || t.id;
+    });
+    const labelFn = (id) => labelMap[id] || id;
+    populateGroupedSelect("liveNoteTemplate", "liveNoteTemplateCustom", "standard", [{ label: "", items: ids }], labelFn);
+    populateGroupedSelect("fileNoteTemplate", "fileNoteTemplateCustom", "standard", [{ label: "", items: ids }], labelFn);
+  }
+
   async function loadHealth() {
     try {
       const res = await fetch("/api/health");
@@ -560,9 +636,11 @@
       const label = `Connected (${data.platform} · ${apiState})`;
       envStatusTooltip.dataset.tooltip = label;
       envStatusTooltip.setAttribute("aria-label", label);
+      populateNoteTemplateSelects(data.note_templates);
     } catch {
       envStatusTooltip.dataset.tooltip = "Server unreachable";
       envStatusTooltip.setAttribute("aria-label", "Server unreachable");
+      populateNoteTemplateSelects(DEFAULT_NOTE_TEMPLATES);
     }
   }
 
@@ -586,6 +664,8 @@
         if (msg.data.memo && msg.data.memo.markdown) {
           setLiveMemo(msg.data.memo.markdown);
         }
+      } else if (msg.type === "level" && msg.data) {
+        updateAudioLevel(msg.data.level);
       } else if (msg.type === "partial" && msg.data) {
         updatePartialCaption(msg.data);
       } else if (msg.type === "segment" && msg.data) {
@@ -627,11 +707,49 @@
     };
   }
 
+  let recordingTimerHandle = null;
+  let recordingStartMs = 0;
+  let levelDecayTimer = null;
+
+  function updateAudioLevel(level) {
+    if (!audioLevelBar) return;
+    const pct = Math.max(0, Math.min(100, Math.round((Number(level) || 0) * 100)));
+    audioLevelBar.style.width = `${pct}%`;
+    if (levelDecayTimer) clearTimeout(levelDecayTimer);
+    levelDecayTimer = setTimeout(() => {
+      if (audioLevelBar) audioLevelBar.style.width = "0%";
+    }, 350);
+  }
+
+  function setRecordingTimerActive(active) {
+    if (recordingTimerHandle) {
+      clearInterval(recordingTimerHandle);
+      recordingTimerHandle = null;
+    }
+    if (!audioMeterWrap || !recordingTimer) return;
+    if (active) {
+      if (!recordingStartMs) recordingStartMs = Date.now();
+      audioMeterWrap.classList.remove("hidden");
+      const tick = () => {
+        const sec = Math.max(0, Math.floor((Date.now() - recordingStartMs) / 1000));
+        recordingTimer.textContent = formatSeconds(sec);
+      };
+      tick();
+      recordingTimerHandle = setInterval(tick, 1000);
+    } else {
+      recordingStartMs = 0;
+      audioMeterWrap.classList.add("hidden");
+      recordingTimer.textContent = "00:00";
+      if (audioLevelBar) audioLevelBar.style.width = "0%";
+    }
+  }
+
   function updateMeetingUI(active) {
     meetingActive = Boolean(active);
     startBtn.disabled = meetingActive;
     stopBtn.disabled = !meetingActive;
     meetingStatus.textContent = meetingActive ? "Recording & Translating..." : "Idle";
+    setRecordingTimerActive(meetingActive);
   }
 
   function setLiveMemo(markdown) {
@@ -652,6 +770,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             title: document.getElementById("liveTitle").value,
+            note_template: readSelectValue("liveNoteTemplate", "liveNoteTemplateCustom") || "standard",
             source: document.getElementById("liveSource").value,
             speaker_count: speakerCount,
             vad_eagerness: eagernessByCount,
@@ -663,6 +782,7 @@
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Failed to start meeting");
       captionFeed.innerHTML = "";
+      resetLiveAutoScroll();
       liveMemoViewer.textContent = "Meeting in progress... Notes will be generated automatically when stopped.";
       updateMeetingUI(true);
     } catch (err) {
@@ -678,7 +798,10 @@
       const res = await fetch("/api/meeting/stop", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ generate_memo: true }),
+        body: JSON.stringify({
+          generate_memo: true,
+          note_template: readSelectValue("liveNoteTemplate", "liveNoteTemplateCustom") || "standard",
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Failed to stop meeting");
@@ -701,6 +824,7 @@
 
   clearLiveBtn.addEventListener("click", () => {
     captionFeed.innerHTML = '<p class="empty-hint">Caption feed cleared.</p>';
+    resetLiveAutoScroll();
   });
 
   copyLiveMemoBtn.addEventListener("click", async () => {
@@ -737,6 +861,7 @@
     formData.append("target_language", readSelectValue("fileTargetLang", "fileTargetLangCustom") || "ko");
     formData.append("translate", String(document.getElementById("fileTranslate").checked));
     formData.append("summarize", String(document.getElementById("fileSummarize").checked));
+    formData.append("note_template", readSelectValue("fileNoteTemplate", "fileNoteTemplateCustom") || "standard");
     const diarizeEnabled = document.getElementById("fileDiarize").checked;
     formData.append("diarize", String(diarizeEnabled));
     const numSpeakersVal = document.getElementById("fileNumSpeakers").value;

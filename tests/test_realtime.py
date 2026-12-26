@@ -326,6 +326,17 @@ def test_openai_realtime_transcriber_with_mock_ws() -> None:
     assert finals[0].segment.text == "안녕하세요 반갑습니다."
     assert finals[0].provider == "cloud:openai-realtime"
     assert result.text == "안녕하세요 반갑습니다."
+
+
+def test_audio_level_meter_scaling_and_callback() -> None:
+    from audio2text.realtime.openai_realtime import _rms_to_meter_level
+
+    assert _rms_to_meter_level(np.zeros(1000, dtype=np.float32)) == 0.0
+    quiet = (0.01 * np.sin(2 * np.pi * 440.0 * np.linspace(0, 0.1, 1600))).astype(np.float32)
+    loud = (0.5 * np.sin(2 * np.pi * 440.0 * np.linspace(0, 0.1, 1600))).astype(np.float32)
+    q_lvl = _rms_to_meter_level(quiet)
+    l_lvl = _rms_to_meter_level(loud)
+    assert 0.0 < q_lvl < l_lvl <= 1.0
     assert isinstance(create_capture_backend("both", platform_name="win32"), DualChannelCapture)
 
     with pytest.raises(AudioCaptureError):

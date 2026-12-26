@@ -13,6 +13,7 @@ from audio2text.summarizer.base import (
     parse_memo_json,
 )
 from audio2text.summarizer.models import MeetingMemo
+from audio2text.summarizer.templates import DEFAULT_NOTE_TEMPLATE_ID, resolve_note_template
 from audio2text.translator.models import TranslatedSegment
 
 
@@ -79,8 +80,10 @@ class OpenAISummarizer(SummarizerProvider):
         target_language: str = DEFAULT_TARGET_LANGUAGE,
         title: str | None = None,
         translated_segments: list[TranslatedSegment] | None = None,
+        template: str = DEFAULT_NOTE_TEMPLATE_ID,
     ) -> MeetingMemo:
         target = validate_language_code(target_language, allow_auto=False)
+        resolved_template = resolve_note_template(template)
         dialogue = format_transcript_for_summary(transcript, translated_segments)
         default_title = title or "Meeting Notes"
         if not dialogue:
@@ -90,6 +93,7 @@ class OpenAISummarizer(SummarizerProvider):
         system_prompt = (
             "You are an expert executive assistant who writes clear, accurate meeting notes. "
             f"Write all output fields in ISO 639-1 language '{target}'. "
+            f"{resolved_template.instruction} "
             "Respond strictly in JSON matching this schema: "
             '{"title": string, "summary": string, "key_points": [string], '
             '"decisions": [string], "action_items": [{"task": string, "owner": string|null, "due": string|null}]}. '
@@ -142,4 +146,5 @@ class OpenAISummarizer(SummarizerProvider):
             provider=self.name,
             model=self._model,
             duration=transcript.duration,
+            template=resolved_template.id,
         )

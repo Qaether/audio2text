@@ -44,6 +44,7 @@ class _FakeSummarizer(SummarizerProvider):
         target_language: str = "ko",
         title: str | None = None,
         translated_segments: Any = None,
+        template: str = "standard",
     ) -> MeetingMemo:
         del translated_segments
         return MeetingMemo(
@@ -55,6 +56,7 @@ class _FakeSummarizer(SummarizerProvider):
             language=target_language,
             provider=self.name,
             model=self.model_name,
+            template=template,
         )
 
 
@@ -194,6 +196,9 @@ def test_web_ui_static_health_and_file_pipeline(tmp_path: Path) -> None:
         index_resp = client.get("/")
         assert index_resp.status_code == 200
         assert "audio2text" in index_resp.text
+        assert "audioMeterWrap" in index_resp.text
+        assert "liveNoteTemplate" in index_resp.text
+        assert "jumpLatestBtn" in index_resp.text
 
         assert client.get("/static/styles.css").status_code == 200
         assert client.get("/static/app.js").status_code == 200
@@ -203,6 +208,13 @@ def test_web_ui_static_health_and_file_pipeline(tmp_path: Path) -> None:
         assert health["source_language_presets"] == ["en", "ko", "ja", "zh", "fr", "es", "de"]
         assert health["target_language_presets"] == ["ko", "en", "zh", "ja", "fr", "es", "de"]
         assert health["target_language_default"] == "ko"
+        assert [t["id"] for t in health["note_templates"]] == [
+            "standard",
+            "daily_standup",
+            "project_sync",
+            "client_call",
+            "lecture",
+        ]
 
         # 파일 업로드 -> STT + 번역 + 미팅 메모 통합 API 검증
         with wav_path.open("rb") as f:
@@ -215,6 +227,7 @@ def test_web_ui_static_health_and_file_pipeline(tmp_path: Path) -> None:
                     "target_language": "ko",
                     "translate": "true",
                     "summarize": "true",
+                    "note_template": "project_sync",
                 },
             )
         assert upload_resp.status_code == 200
@@ -223,6 +236,7 @@ def test_web_ui_static_health_and_file_pipeline(tmp_path: Path) -> None:
         assert len(body["translations"]) == 2
         assert body["translations"][0]["translated_text"].startswith("[KO]")
         assert body["memo"] is not None
+        assert body["memo"]["template"] == "project_sync"
         assert "## Decisions" in body["exports"]["markdown"]
         assert "WEBVTT" in body["exports"]["vtt"]
 
@@ -286,13 +300,17 @@ def test_web_live_meeting_websocket_and_memo(tmp_path: Path) -> None:
             # 합성 캡처 스트림이 완료될 때까지 짧게 대기
             time.sleep(0.35)
 
-            stop_resp = client.post("/api/meeting/stop", json={"generate_memo": True})
+            stop_resp = client.post(
+                "/api/meeting/stop",
+                json={"generate_memo": True, "note_template": "client_call"},
+            )
             assert stop_resp.status_code == 200
             stopped_body = stop_resp.json()
             assert stopped_body["active"] is False
             assert len(stopped_body["transcript"]["segments"]) >= 1
             assert stopped_body["memo"] is not None
             assert stopped_body["memo"]["title"] == "글로벌 제품 회의"
+            assert stopped_body["memo"]["template"] == "client_call"
 
             # WebSocket에 세그먼트 및 종료 이벤트가 전달되었는지 확인
             received_types: set[str] = set()

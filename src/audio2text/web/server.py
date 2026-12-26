@@ -37,7 +37,7 @@ from audio2text.providers.base import STTProvider
 from audio2text.realtime.base import AudioCaptureBackend
 from audio2text.realtime.factory import CaptureSource, create_capture_backend, list_capture_devices
 from audio2text.settings_store import SettingsStore, get_model_presets
-from audio2text.summarizer import SummarizerProvider, create_summarizer
+from audio2text.summarizer import SummarizerProvider, create_summarizer, list_note_templates
 from audio2text.translator import TranslationProvider, create_translator
 from audio2text.web.session import MeetingSessionManager
 
@@ -71,6 +71,7 @@ class SummarizeRequest(BaseModel):
     transcript: dict[str, Any]
     target_language: str = DEFAULT_TARGET_LANGUAGE
     title: str | None = None
+    note_template: str = "standard"
 
 
 class MeetingStartRequest(BaseModel):
@@ -81,12 +82,14 @@ class MeetingStartRequest(BaseModel):
     speaker_count: int = Field(default=1, ge=1, le=20)
     vad_eagerness: str | None = None
     title: str = "Live Meeting"
+    note_template: str = "standard"
     mic_device: int | str | None = None
     loopback_device: int | str | None = None
 
 
 class MeetingStopRequest(BaseModel):
     generate_memo: bool = True
+    note_template: str | None = None
 
 
 class SpeakerRenameRequest(BaseModel):
@@ -211,6 +214,7 @@ def create_app(
             "source_language_presets": list(DEFAULT_SOURCE_LANGUAGE_PRESETS),
             "target_language_presets": list(DEFAULT_TARGET_LANGUAGE_PRESETS),
             "target_language_default": settings.target_language,
+            "note_templates": list_note_templates(),
             "openai_configured": bool(cfg.openai_api_key),
             "meeting_active": session_manager.is_active,
             "active_models": {
@@ -291,6 +295,7 @@ def create_app(
         target_language: str | None = Form(None),
         translate: bool = Form(False),
         summarize: bool = Form(False),
+        note_template: str = Form("standard"),
         diarize: bool = Form(False),
         num_speakers: int | None = Form(None),
         title: str | None = Form(None),
@@ -382,6 +387,7 @@ def create_app(
                             target_language=norm_target,
                             title=title or Path(file.filename or "Meeting Notes").stem,
                             translated_segments=translated_objs,
+                            template=note_template,
                         )
                         memo_dict = memo.to_dict()
 
@@ -462,6 +468,7 @@ def create_app(
                 transcript,
                 target_language=req.target_language,
                 title=req.title,
+                template=req.note_template,
             )
             return memo.to_dict()
         except (Audio2TextError, ValueError, KeyError) as exc:
@@ -479,6 +486,7 @@ def create_app(
                 speaker_count=req.speaker_count,
                 vad_eagerness=req.vad_eagerness,
                 title=req.title,
+                note_template=req.note_template,
                 mic_device=req.mic_device,
                 loopback_device=req.loopback_device,
             )
@@ -488,10 +496,12 @@ def create_app(
     @app.post("/api/meeting/stop")
     async def meeting_stop(req: MeetingStopRequest | None = None) -> dict[str, Any]:
         generate_memo = req.generate_memo if req is not None else True
+        note_template = req.note_template if req is not None else None
         try:
             state = await asyncio.to_thread(
                 session_manager.stop_meeting,
                 generate_memo=generate_memo,
+                note_template=note_template,
             )
             transcript_dict = state.get("transcript")
             if isinstance(transcript_dict, dict) and (

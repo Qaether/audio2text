@@ -44,6 +44,7 @@ def parse_memo_json(
     provider: str,
     model: str,
     duration: float,
+    template: str = "standard",
 ) -> MeetingMemo:
     """Safely parse LLM JSON output into a MeetingMemo instance."""
     cleaned = raw_json.strip()
@@ -90,6 +91,7 @@ def parse_memo_json(
         language=validate_language_code(target_language, allow_auto=False),
         provider=provider,
         model=model,
+        template=(template or "standard").strip() or "standard",
         duration=duration,
     )
 
@@ -119,5 +121,6 @@ class SummarizerProvider(ABC):
         target_language: str = DEFAULT_TARGET_LANGUAGE,
         title: str | None = None,
         translated_segments: list[TranslatedSegment] | None = None,
+        template: str = "standard",
     ) -> MeetingMemo:
         """Summarize a meeting transcript into structured MeetingMemo notes."""

@@ -11,6 +11,7 @@ import asyncio
 import base64
 import json
 import logging
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -35,6 +36,17 @@ def _has_clause_boundary(text: str) -> bool:
     """Return True if streaming partial text ends at a clean sentence/clause boundary."""
     stripped = text.strip()
     return bool(stripped) and stripped.endswith(_CLAUSE_ENDINGS)
+
+
+def _rms_to_meter_level(samples: np.ndarray) -> float:
+    """Map PCM RMS amplitude to a perceptually smooth [0.0, 1.0] meter level (-60 to -6 dBFS)."""
+    if samples.size == 0:
+        return 0.0
+    rms = float(np.sqrt(np.mean(samples * samples)))
+    if rms <= 1e-5:
+        return 0.0
+    db = 20.0 * math.log10(rms)
+    return max(0.0, min(1.0, (db + 60.0) / 54.0))
 
 
 def _resample_to_24k(samples: np.ndarray, sample_rate: int) -> np.ndarray:
@@ -108,6 +120,7 @@ class OpenAIRealtimeTranscriber:
         max_continuous_seconds: float = 12.0,
         on_segment: Callable[[RealtimeTranscriptEvent], None] | None = None,
         on_partial: Callable[[AudioChannel, str], None] | None = None,
+        on_level: Callable[[AudioChannel, float], None] | None = None,
         on_error: Callable[[Exception], None] | None = None,
         connect_timeout: float = 6.0,
         ws_connect: Callable[..., Any] | None = None,
@@ -121,7 +134,9 @@ class OpenAIRealtimeTranscriber:
         self._max_continuous_seconds = max(self._early_commit_clause_seconds + 1.0, max_continuous_seconds)
         self._on_segment = on_segment
         self._on_partial = on_partial
+        self._on_level = on_level
         self._on_error = on_error
+        self._last_level_emit: float = 0.0
         self._connect_timeout = connect_timeout
         self._ws_connect = ws_connect
 
@@ -205,6 +220,12 @@ class OpenAIRealtimeTranscriber:
                 return
 
         boosted = self._apply_smooth_agc(chunk.channel, chunk.samples)
+        if self._on_level is not None and (now - self._last_level_emit) >= 0.12:
+            self._last_level_emit = now
+            try:
+                self._on_level(chunk.channel, _rms_to_meter_level(boosted))
+            except Exception as exc:
+                logger.debug("Error in on_level callback: %s", exc)
         pcm_24k = _resample_to_24k(boosted, chunk.sample_rate)
         b64 = _float32_to_pcm16_b64(pcm_24k)
         loop = self._loop

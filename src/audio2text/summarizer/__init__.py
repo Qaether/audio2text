@@ -8,6 +8,13 @@ from audio2text.config import load_env_values
 from audio2text.summarizer.base import SummarizerProvider
 from audio2text.summarizer.models import ActionItem, MeetingMemo
 from audio2text.summarizer.openai_summarizer import OpenAISummarizer
+from audio2text.summarizer.templates import (
+    DEFAULT_NOTE_TEMPLATE_ID,
+    DEFAULT_NOTE_TEMPLATES,
+    NoteTemplate,
+    list_note_templates,
+    resolve_note_template,
+)
 
 
 def create_summarizer(
@@ -31,8 +38,13 @@ def create_summarizer(
 
 __all__ = [
     "ActionItem",
+    "DEFAULT_NOTE_TEMPLATE_ID",
+    "DEFAULT_NOTE_TEMPLATES",
     "MeetingMemo",
+    "NoteTemplate",
     "OpenAISummarizer",
     "SummarizerProvider",
     "create_summarizer",
+    "list_note_templates",
+    "resolve_note_template",
 ]

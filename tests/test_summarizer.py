@@ -11,7 +11,13 @@ import pytest
 
 from audio2text.exceptions import ProviderNotAvailableError, SummarizationError
 from audio2text.models import TranscriptResult, TranscriptSegment
-from audio2text.summarizer import MeetingMemo, OpenAISummarizer, create_summarizer
+from audio2text.summarizer import (
+    MeetingMemo,
+    OpenAISummarizer,
+    create_summarizer,
+    list_note_templates,
+    resolve_note_template,
+)
 
 
 def _sample_meeting_transcript() -> TranscriptResult:
@@ -86,3 +92,47 @@ def test_summarizer_error_cases() -> None:
     assert not unavail.is_available()
     with pytest.raises(ProviderNotAvailableError):
         unavail.summarize(_sample_meeting_transcript(), target_language="ko")
+
+
+def test_summarizer_note_templates_builtin_and_custom() -> None:
+    templates = list_note_templates()
+    ids = [t["id"] for t in templates]
+    assert ids == ["standard", "daily_standup", "project_sync", "client_call", "lecture"]
+
+    standup = resolve_note_template("daily_standup")
+    assert standup.id == "daily_standup"
+    assert "Daily Standup" in standup.instruction
+
+    custom = resolve_note_template("Executive Investor Brief")
+    assert custom.id == "Executive Investor Brief"
+    assert "Executive Investor Brief" in custom.instruction
+
+    seen_prompts: list[str] = []
+
+    class _FakeCompletions:
+        def create(self, **kwargs: Any) -> Any:
+            seen_prompts.append(kwargs["messages"][0]["content"])
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(
+                            content=json.dumps(
+                                {
+                                    "title": "Standup",
+                                    "summary": "Team on track.",
+                                    "key_points": ["Progress: Finished API"],
+                                    "decisions": [],
+                                    "action_items": [],
+                                }
+                            )
+                        )
+                    )
+                ]
+            )
+
+    summarizer = OpenAISummarizer(client=SimpleNamespace(chat=SimpleNamespace(completions=_FakeCompletions())))
+    memo = summarizer.summarize(_sample_meeting_transcript(), target_language="en", template="daily_standup")
+    assert memo.template == "daily_standup"
+    assert "Daily Standup" in seen_prompts[-1]
+    assert "- **Template:** `daily_standup`" in memo.to_markdown()
+    assert MeetingMemo.from_dict(memo.to_dict()).template == "daily_standup"
