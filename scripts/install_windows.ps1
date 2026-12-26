@@ -49,12 +49,15 @@ try {
 
     $WshShell = New-Object -ComObject WScript.Shell
 
+    $AppIconPath = Join-Path $RepoRoot "src\audio2text\web\static\icon.ico"
+    $IconLocation = if (Test-Path $AppIconPath) { "$AppIconPath,0" } else { "$env:SystemRoot\System32\shell32.dll,168" }
+
     $Shortcuts = @(
         @{
             Name = "audio2text.lnk"
             Args = "//nologo `"$VbsPath`" app"
             Desc = "audio2text Real-Time Meeting Translation & Notes"
-            Icon = "$env:SystemRoot\System32\shell32.dll,168"
+            Icon = $IconLocation
         }
     )
 

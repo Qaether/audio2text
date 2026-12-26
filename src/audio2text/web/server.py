@@ -96,6 +96,10 @@ class SpeakerRenameRequest(BaseModel):
     mapping: dict[str, str] = Field(..., min_length=1)
 
 
+class TitleRenameRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+
+
 class SettingsUpdateRequest(BaseModel):
     source_language: str | None = None
     target_language: str | None = None
@@ -508,18 +512,49 @@ def create_app(
                 transcript_dict.get("segments") or transcript_dict.get("text")
             ):
                 try:
+                    memo_dict = state.get("memo")
+                    raw_title = str(state.get("title") or "").strip()
+                    ai_title = (
+                        str(memo_dict.get("title") or "").strip()
+                        if isinstance(memo_dict, dict)
+                        else ""
+                    )
+                    resolved_title = (
+                        ai_title
+                        if ai_title and raw_title.lower() in {"", "live meeting"}
+                        else (raw_title or ai_title or "Live Meeting")
+                    )
+                    exports_dict: dict[str, Any] = {}
+                    try:
+                        tr_obj = TranscriptResult.from_dict(transcript_dict)
+                        exports_dict = {
+                            "txt": format_transcript(tr_obj, "txt"),
+                            "srt": format_transcript(tr_obj, "srt"),
+                            "vtt": format_transcript(tr_obj, "vtt"),
+                            "json": format_transcript(tr_obj, "json"),
+                            "markdown": (
+                                memo_dict.get("markdown")
+                                if isinstance(memo_dict, dict)
+                                else None
+                            ),
+                        }
+                    except (Audio2TextError, ValueError, KeyError) as exc:
+                        logger.debug("Skipped live export pre-generation: %s", exc)
+
                     rec = MeetingRecord(
-                        title=str(state.get("title") or "Live Meeting"),
+                        title=resolved_title,
                         source_type="live",
                         source_name=str(state.get("source") or "live"),
                         language=str(transcript_dict.get("language") or "auto"),
                         target_language=str(state.get("target_language") or DEFAULT_TARGET_LANGUAGE),
                         transcript=transcript_dict,
                         translations=list(state.get("entries") or []),
-                        memo=state.get("memo"),
+                        memo=memo_dict,
+                        exports=exports_dict,
                     )
                     resolved_history_store.save(rec)
                     state["history_id"] = rec.id
+                    state["title"] = resolved_title
                 except (HistoryError, RuntimeError) as exc:
                     logger.warning("Failed to auto-save live meeting to history: %s", exc)
             return state
@@ -559,6 +594,27 @@ def create_app(
         except HistoryError as exc:
             status = 404 if "not found" in str(exc).lower() else 400
             raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+    @app.patch("/api/history/{record_id}/title")
+    async def rename_history_title(record_id: str, req: TitleRenameRequest) -> dict[str, Any]:
+        try:
+            updated = await asyncio.to_thread(
+                resolved_history_store.rename_title,
+                record_id,
+                req.title,
+            )
+            return updated.to_dict()
+        except HistoryError as exc:
+            status = 404 if "not found" in str(exc).lower() else 400
+            raise HTTPException(status_code=status, detail=str(exc)) from exc
+
+    @app.delete("/api/history")
+    async def clear_all_history() -> dict[str, Any]:
+        try:
+            deleted = await asyncio.to_thread(resolved_history_store.clear_all)
+            return {"deleted_count": deleted}
+        except HistoryError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.delete("/api/history/{record_id}")
     async def delete_history_record(record_id: str) -> dict[str, Any]:

@@ -199,9 +199,18 @@ def test_web_ui_static_health_and_file_pipeline(tmp_path: Path) -> None:
         assert "audioMeterWrap" in index_resp.text
         assert "liveNoteTemplate" in index_resp.text
         assert "jumpLatestBtn" in index_resp.text
+        assert ">Save</button>" in index_resp.text
+        assert "Save .md" not in index_resp.text
 
         assert client.get("/static/styles.css").status_code == 200
         assert client.get("/static/app.js").status_code == 200
+        assert client.get("/static/icon.png").status_code == 200
+        assert client.get("/static/icon.ico").status_code == 200
+
+        from audio2text.desktop.launcher import resolve_app_icon_path
+
+        icon_path = resolve_app_icon_path()
+        assert icon_path is not None and icon_path.is_file()
 
         health = client.get("/api/health").json()
         assert health["status"] == "ok"
@@ -622,3 +631,44 @@ def test_slow_speaker_incomplete_utterance_auto_merges_without_forced_split(tmp_
     assert "오늘 회의에서 결정한 내용은 금요일에 출시하는 것입니다." in refine_msgs[0]["data"]["segment"]["text"]
     assert len(mgr._entries) == 1
     assert mgr._entries[0]["refined"] is True
+
+
+def test_desktop_bridge_save_text_file_and_sanitize(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from audio2text.desktop.launcher import DesktopBridgeAPI, sanitize_filename
+
+    assert sanitize_filename("Q4: Budget / Plan?.md") == "Q4_ Budget _ Plan_.md"
+    assert sanitize_filename("   ") == "meeting_notes.md"
+
+    fake_wv = SimpleNamespace(SAVE_DIALOG=20)
+    target_file = tmp_path / "notes.md"
+
+    class _FakeWindow:
+        def __init__(self, result: Any) -> None:
+            self.result = result
+            self.calls: list[dict[str, Any]] = []
+
+        def create_file_dialog(self, mode: Any, **kwargs: Any) -> Any:
+            self.calls.append({"mode": mode, **kwargs})
+            return self.result
+
+    bridge = DesktopBridgeAPI(webview_module=fake_wv)
+    # Without attached window
+    uninit = bridge.save_text_file("notes.md", "# Title")
+    assert uninit["saved"] is False
+    assert "error" in uninit
+
+    # Happy path
+    win_ok = _FakeWindow(str(target_file))
+    bridge.attach_window(win_ok)
+    res_ok = bridge.save_text_file("Live: Meeting.md", "# Hello\n")
+    assert res_ok == {"saved": True, "path": str(target_file)}
+    assert target_file.read_text(encoding="utf-8") == "# Hello\n"
+    assert win_ok.calls[0]["save_filename"] == "Live_ Meeting.md"
+
+    # Cancelled dialog
+    win_cancel = _FakeWindow(None)
+    bridge.attach_window(win_cancel)
+    res_cancel = bridge.save_text_file("notes.md", "# Hello")
+    assert res_cancel == {"saved": False, "cancelled": True}

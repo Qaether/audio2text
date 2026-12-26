@@ -4,7 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>audio2text — Real-Time Meeting Translation &amp; Notes</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%234f8cff'/><path d='M8 16h3l2-6 4 12 3-8 2 2h2' stroke='white' stroke-width='2.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>" />
+  <link rel="icon" type="image/png" href="/static/icon.png" />
+  <link rel="shortcut icon" href="/static/icon.ico" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -65,77 +66,88 @@
       </div>
     </header>
 
-    <div class="notice-bar hidden" id="noticeBar"></div>
+    <div class="toast-bar hidden" id="noticeBar" role="status" aria-live="polite"></div>
 
     <!-- Tab 1: Live Meeting -->
     <main class="tab-panel active" id="tab-live">
-      <section class="card controls-card" id="liveControls">
-        <div class="grid-form">
-          <label>
-            Meeting Title
-            <input type="text" id="liveTitle" value="Live Meeting" placeholder="Enter meeting title" />
-          </label>
-          <label>
-            Audio Source
-            <select id="liveSource">
-              <option value="mic">Microphone (Me)</option>
-              <option value="loopback">System Audio / Speaker (Remote)</option>
-              <option value="both">Mic + System Audio (Me / Remote)</option>
+      <section class="card controls-card live-toolbar-card" id="liveControls">
+        <div class="live-quick-bar">
+          <div class="live-primary-actions">
+            <button class="primary-btn" id="startMeetingBtn">Start Meeting</button>
+            <button class="danger-btn hidden" id="stopMeetingBtn" disabled>Stop &amp; Notes</button>
+            <span class="status-pill" id="meetingStatus">Idle</span>
+            <div class="audio-meter-wrap hidden has-tooltip" id="audioMeterWrap" data-tooltip="Live Input Audio Level" aria-label="Live input audio level">
+              <span class="rec-timer" id="recordingTimer">00:00</span>
+              <div class="audio-meter-track">
+                <div class="audio-meter-fill" id="audioLevelBar"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="live-quick-controls">
+            <select id="liveSource" class="compact-select" aria-label="Audio Source" title="Audio Source">
+              <option value="mic">Mic (Me)</option>
+              <option value="loopback">System Audio (Remote)</option>
+              <option value="both">Mic + System</option>
             </select>
-          </label>
-          <label>
-            Speakers
-            <select id="liveSpeakerCount">
-              <option value="1" selected>1 Speaker (Solo / Lecture)</option>
-              <option value="2">2 Speakers (1:1 Meeting)</option>
-              <option value="3">3+ Speakers (Group Meeting)</option>
+            <select id="liveSpeakerCount" class="compact-select" aria-label="Speakers" title="Speakers">
+              <option value="1" selected>1 Speaker</option>
+              <option value="2">2 Speakers</option>
+              <option value="3">3+ Speakers</option>
             </select>
-          </label>
-          <label>
-            Source Language
-            <select id="liveSourceLang"></select>
-            <input type="text" id="liveSourceLangCustom" class="custom-model-input hidden" placeholder="ISO 639-1 (e.g. it)" maxlength="2" />
-          </label>
-          <label>
-            Target Language
-            <select id="liveTargetLang"></select>
-            <input type="text" id="liveTargetLangCustom" class="custom-model-input hidden" placeholder="ISO 639-1 (e.g. pt)" maxlength="2" />
-          </label>
-          <label>
-            Note Template
-            <select id="liveNoteTemplate"></select>
-            <input type="text" id="liveNoteTemplateCustom" class="custom-model-input hidden" placeholder="Custom style (e.g. Executive Brief)" />
-          </label>
-          <label class="checkbox-label">
-            <input type="checkbox" id="liveTranslate" checked />
-            Enable Live Translation
-          </label>
+            <div class="lang-pair-chip" title="Source to Target Language">
+              <select id="liveSourceLang" class="compact-select compact-lang" aria-label="Source Language"></select>
+              <span class="lang-arrow" aria-hidden="true">&#8594;</span>
+              <select id="liveTargetLang" class="compact-select compact-lang" aria-label="Target Language"></select>
+            </div>
+            <label class="toggle-chip" title="Enable Live Translation">
+              <input type="checkbox" id="liveTranslate" checked />
+              <span>Translate</span>
+            </label>
+            <button type="button" class="ghost-btn compact-btn" id="toggleLiveOptionsBtn" aria-expanded="false" title="Title, Note Template &amp; Custom Language">
+              Options &#9662;
+            </button>
+          </div>
         </div>
 
-        <div class="actions-row">
-          <button class="primary-btn" id="startMeetingBtn">Start Meeting</button>
-          <button class="danger-btn" id="stopMeetingBtn" disabled>Stop &amp; Generate Notes</button>
-          <span class="status-pill" id="meetingStatus">Idle</span>
-          <div class="audio-meter-wrap hidden has-tooltip" id="audioMeterWrap" data-tooltip="Live Input Audio Level" aria-label="Live input audio level">
-            <span class="rec-timer" id="recordingTimer">00:00</span>
-            <div class="audio-meter-track">
-              <div class="audio-meter-fill" id="audioLevelBar"></div>
-            </div>
+        <div class="live-options-drawer hidden" id="liveOptionsDrawer">
+          <div class="grid-form">
+            <label>
+              Meeting Title (blank = Auto-title from AI)
+              <input type="text" id="liveTitle" value="Live Meeting" placeholder="Auto-titled from meeting content" />
+            </label>
+            <label>
+              Note Template
+              <select id="liveNoteTemplate"></select>
+              <input type="text" id="liveNoteTemplateCustom" class="custom-model-input hidden" placeholder="Custom style (e.g. Executive Brief)" />
+            </label>
+            <label class="hidden" id="liveSourceLangCustomWrap">
+              Custom Source ISO 639-1
+              <input type="text" id="liveSourceLangCustom" class="custom-model-input" placeholder="e.g. it" maxlength="2" />
+            </label>
+            <label class="hidden" id="liveTargetLangCustomWrap">
+              Custom Target ISO 639-1
+              <input type="text" id="liveTargetLangCustom" class="custom-model-input" placeholder="e.g. pt" maxlength="2" />
+            </label>
           </div>
         </div>
       </section>
 
-      <div class="split-layout">
+      <div class="split-layout notes-collapsed" id="liveSplitLayout">
         <section class="card stream-card">
           <div class="card-header">
             <h2>Live Transcript &amp; Translation</h2>
             <div class="mini-actions">
-              <button class="ghost-btn" id="clearLiveBtn">Clear Feed</button>
+              <button type="button" class="ghost-btn compact-btn" id="fontDownBtn" title="Decrease caption font size">A-</button>
+              <button type="button" class="ghost-btn compact-btn" id="fontUpBtn" title="Increase caption font size">A+</button>
+              <button type="button" class="ghost-btn compact-btn" id="translationOnlyBtn" title="Show translated text only">Translation Only</button>
+              <button type="button" class="ghost-btn compact-btn" id="toggleLiveNotesBtn" title="Show or hide Meeting Notes panel">Notes</button>
+              <button type="button" class="ghost-btn compact-btn" id="clearLiveBtn">Clear</button>
             </div>
           </div>
           <div class="caption-feed-wrap">
             <div class="caption-feed" id="captionFeed">
-              <p class="empty-hint">Start a meeting to view live speech recognition and real-time translations here.</p>
+              <p class="empty-hint">Click <strong>Start Meeting</strong> to begin real-time speech recognition and live translation.</p>
             </div>
             <button type="button" class="jump-latest-btn hidden" id="jumpLatestBtn" aria-label="Jump to latest captions">
               &#8595; Latest
@@ -145,13 +157,18 @@
 
         <section class="card memo-card" id="liveMemoCard">
           <div class="card-header">
-            <h2>Meeting Notes (Markdown)</h2>
+            <h2>Meeting Notes</h2>
             <div class="mini-actions">
-              <button class="ghost-btn" id="copyLiveMemoBtn" disabled>Copy</button>
-              <button class="ghost-btn" id="downloadLiveMemoBtn" disabled>Save .md</button>
+              <button type="button" class="ghost-btn compact-btn" id="regenerateLiveMemoBtn" disabled title="Regenerate notes with selected template">&#8635; Regenerate</button>
+              <button type="button" class="ghost-btn compact-btn" id="toggleLiveMemoModeBtn" title="Toggle Rendered Preview / Raw Markdown">Raw</button>
+              <button type="button" class="ghost-btn compact-btn" id="copyLiveMemoBtn" disabled>Copy</button>
+              <button type="button" class="ghost-btn compact-btn" id="downloadLiveMemoBtn" disabled>Save</button>
             </div>
           </div>
-          <pre class="memo-viewer" id="liveMemoViewer">Structured summary, key points, decisions, and action items will appear here when the meeting ends.</pre>
+          <div class="memo-preview" id="liveMemoPreview">
+            <p class="empty-hint">Structured summary, key points, decisions, and action items will appear here when the meeting ends.</p>
+          </div>
+          <pre class="memo-viewer hidden" id="liveMemoViewer">Structured summary, key points, decisions, and action items will appear here when the meeting ends.</pre>
         </section>
       </div>
     </main>
@@ -229,10 +246,14 @@
           <div class="card-header">
             <h2>File Meeting Notes</h2>
             <div class="mini-actions">
-              <button class="ghost-btn" id="downloadFileMemoBtn" disabled>Save .md</button>
+              <button type="button" class="ghost-btn compact-btn" id="toggleFileMemoModeBtn">Raw</button>
+              <button type="button" class="ghost-btn compact-btn" id="downloadFileMemoBtn" disabled>Save</button>
             </div>
           </div>
-          <pre class="memo-viewer" id="fileMemoViewer">Enable "Generate Meeting Notes" to create a structured Markdown summary.</pre>
+          <div class="memo-preview" id="fileMemoPreview">
+            <p class="empty-hint">Enable "Generate Meeting Notes" to create a structured summary.</p>
+          </div>
+          <pre class="memo-viewer hidden" id="fileMemoViewer">Enable "Generate Meeting Notes" to create a structured Markdown summary.</pre>
         </section>
       </div>
     </main>
@@ -308,7 +329,8 @@
           <div class="card-header">
             <h2>Saved Meetings</h2>
             <div class="mini-actions">
-              <button type="button" class="ghost-btn" id="refreshHistoryBtn">↻ Refresh</button>
+              <button type="button" class="ghost-btn compact-btn" id="refreshHistoryBtn" title="Refresh history">&#8635; Refresh</button>
+              <button type="button" class="ghost-btn compact-btn danger-ghost-btn" id="clearAllHistoryBtn" title="Delete all saved meetings">Clear All</button>
             </div>
           </div>
           <div class="history-search-row">
@@ -321,17 +343,26 @@
 
         <section class="card history-detail">
           <div class="card-header">
-            <div>
-              <h2 id="historyDetailTitle">Select a saved meeting</h2>
+            <div class="history-title-wrap">
+              <div class="history-title-row">
+                <h2 id="historyDetailTitle">Select a saved meeting</h2>
+                <button type="button" class="ghost-btn compact-btn hidden" id="renameHistoryTitleBtn" title="Rename meeting title">Rename</button>
+              </div>
+              <div class="history-title-edit hidden" id="historyTitleEditRow">
+                <input type="text" id="historyTitleInput" placeholder="Enter new meeting title" />
+                <button type="button" class="primary-btn compact-btn" id="saveHistoryTitleBtn">Apply</button>
+                <button type="button" class="ghost-btn compact-btn" id="cancelHistoryTitleBtn">Cancel</button>
+              </div>
               <div class="inline-note" id="historyDetailMeta"></div>
             </div>
             <div class="mini-actions" id="historyExportBtns">
-              <button type="button" class="ghost-btn" data-history-export="txt" disabled>TXT</button>
-              <button type="button" class="ghost-btn" data-history-export="srt" disabled>SRT</button>
-              <button type="button" class="ghost-btn" data-history-export="vtt" disabled>VTT</button>
-              <button type="button" class="ghost-btn" data-history-export="json" disabled>JSON</button>
-              <button type="button" class="ghost-btn" data-history-export="markdown" disabled>Save .md</button>
-              <button type="button" class="danger-btn" id="deleteHistoryBtn" disabled>Delete</button>
+              <button type="button" class="ghost-btn compact-btn" data-history-export="txt" disabled>TXT</button>
+              <button type="button" class="ghost-btn compact-btn" data-history-export="srt" disabled>SRT</button>
+              <button type="button" class="ghost-btn compact-btn" data-history-export="vtt" disabled>VTT</button>
+              <button type="button" class="ghost-btn compact-btn" data-history-export="json" disabled>JSON</button>
+              <button type="button" class="ghost-btn compact-btn" id="toggleHistoryMemoModeBtn" title="Toggle Rendered Preview / Raw Markdown">Raw</button>
+              <button type="button" class="ghost-btn compact-btn" data-history-export="markdown" disabled>Save</button>
+              <button type="button" class="danger-btn compact-btn" id="deleteHistoryBtn" disabled>Delete</button>
             </div>
           </div>
 
@@ -341,11 +372,14 @@
             <button type="button" class="primary-btn" id="applySpeakerRenameBtn">Apply Names</button>
           </div>
 
-          <div class="split-layout">
+          <div class="split-layout history-split-layout">
             <div class="caption-feed" id="historyTranscriptFeed">
               <p class="empty-hint">Choose a meeting from the left list to view its transcript, translations, and speakers.</p>
             </div>
-            <pre class="memo-viewer" id="historyMemoViewer">Meeting notes for the selected archive will appear here.</pre>
+            <div class="memo-preview" id="historyMemoPreview">
+              <p class="empty-hint">Meeting notes for the selected archive will appear here.</p>
+            </div>
+            <pre class="memo-viewer hidden" id="historyMemoViewer">Meeting notes for the selected archive will appear here.</pre>
           </div>
         </section>
       </div>

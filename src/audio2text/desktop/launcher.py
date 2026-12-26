@@ -7,14 +7,18 @@ window with optional always-on-top mini caption overlay mode.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import logging
 import os
+import re
 import socket
 import sys
 import threading
 import time
 import webbrowser
 from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
 
 import httpx
 import uvicorn
@@ -23,6 +27,104 @@ from audio2text.exceptions import WebServerError
 from audio2text.web.server import create_app
 
 logger = logging.getLogger(__name__)
+_INVALID_FILENAME_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
+_WINDOWS_APP_USER_MODEL_ID = "Qaether.audio2text.Desktop"
+_STATIC_ASSETS_DIR = Path(__file__).resolve().parent.parent / "web" / "static"
+
+
+def resolve_app_icon_path() -> Path | None:
+    """Return the platform-appropriate app icon path (.ico on Windows, .png elsewhere)."""
+    candidates = (
+        (_STATIC_ASSETS_DIR / "icon.ico", _STATIC_ASSETS_DIR / "icon.png")
+        if sys.platform == "win32"
+        else (_STATIC_ASSETS_DIR / "icon.png", _STATIC_ASSETS_DIR / "icon.ico")
+    )
+    for path in candidates:
+        if path.is_file():
+            return path
+    return None
+
+
+def _set_windows_app_user_model_id() -> None:
+    """Assign an explicit Windows AppUserModelID so the taskbar uses the app icon instead of pythonw."""
+    if sys.platform != "win32":
+        return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(_WINDOWS_APP_USER_MODEL_ID)
+    except (AttributeError, OSError) as exc:
+        logger.debug("Could not set Windows AppUserModelID: %s", exc)
+
+
+def sanitize_filename(filename: str, default: str = "meeting_notes.md") -> str:
+    """Sanitize a suggested filename for safe cross-platform Save dialogs."""
+    cleaned = _INVALID_FILENAME_RE.sub("_", (filename or "").strip()).strip(". ")
+    return cleaned or default
+
+
+class DesktopBridgeAPI:
+    """JavaScript-callable native desktop helpers exposed via pywebview js_api."""
+
+    def __init__(self, *, webview_module: Any | None = None) -> None:
+        self._window: Any | None = None
+        self._webview = webview_module
+
+    def attach_window(self, window: Any) -> None:
+        """Bind the active pywebview window instance."""
+        self._window = window
+
+    def save_text_file(self, filename: str, content: str) -> dict[str, Any]:
+        """Open a native OS Save dialog and write UTF-8 text to the chosen file."""
+        safe_name = sanitize_filename(filename)
+        if self._window is None:
+            return {"saved": False, "error": "Desktop window is not initialized."}
+
+        wv = self._webview
+        if wv is None:
+            try:
+                import webview as wv_mod
+
+                wv = wv_mod
+            except ImportError as exc:
+                return {"saved": False, "error": f"pywebview is not available: {exc}"}
+
+        file_dialog_enum = getattr(wv, "FileDialog", None)
+        save_mode = getattr(file_dialog_enum, "SAVE", getattr(wv, "SAVE_DIALOG", 20))
+
+        ext = Path(safe_name).suffix.lower()
+        file_types_map = {
+            ".md": ("Markdown Files (*.md)", "Text Files (*.txt)", "All Files (*.*)"),
+            ".txt": ("Text Files (*.txt)", "All Files (*.*)"),
+            ".srt": ("SubRip Subtitle (*.srt)", "All Files (*.*)"),
+            ".vtt": ("WebVTT Subtitle (*.vtt)", "All Files (*.*)"),
+            ".json": ("JSON Files (*.json)", "All Files (*.*)"),
+        }
+        file_types = file_types_map.get(ext, ("All Files (*.*)",))
+
+        try:
+            selection = self._window.create_file_dialog(
+                save_mode,
+                save_filename=safe_name,
+                file_types=file_types,
+            )
+        except Exception as exc:
+            logger.warning("Native Save dialog failed: %s", exc)
+            return {"saved": False, "error": f"Failed to open save dialog: {exc}"}
+
+        if not selection:
+            return {"saved": False, "cancelled": True}
+
+        target_raw = selection[0] if isinstance(selection, (list, tuple)) else selection
+        if not target_raw:
+            return {"saved": False, "cancelled": True}
+
+        dest = Path(str(target_raw))
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(str(content), encoding="utf-8")
+            return {"saved": True, "path": str(dest)}
+        except OSError as exc:
+            logger.warning("Failed to write saved file (%s): %s", dest, exc)
+            return {"saved": False, "error": f"Failed to write file: {exc}"}
 
 
 def _ensure_stdio_streams() -> None:
@@ -154,14 +256,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "`uv sync --extra desktop` or pass --browser-fallback."
             ) from exc
 
-        webview.create_window(
+        _set_windows_app_user_model_id()
+        icon_path = resolve_app_icon_path()
+        bridge = DesktopBridgeAPI(webview_module=webview)
+        window = webview.create_window(
             title="audio2text — Live Meeting Translation",
             url=target_url,
             width=width,
             height=height,
             on_top=bool(args.always_on_top),
+            js_api=bridge,
         )
-        webview.start()
+        bridge.attach_window(window)
+        webview.start(icon=str(icon_path) if icon_path is not None else None)
         return 0
     except WebServerError as exc:
         print(f"[Error] {exc}", file=sys.stderr)

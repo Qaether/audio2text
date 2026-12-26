@@ -128,6 +128,25 @@ class HistoryStore:
             self._write_atomic(path, record.to_dict())
             return record
 
+    def rename_title(self, record_id: str, title: str) -> MeetingRecord:
+        """Rename a saved meeting's title and persist the updated record."""
+        cleaned_title = (title or "").strip()
+        if not cleaned_title:
+            raise HistoryError("Meeting title must not be empty.")
+        with self._lock:
+            path = self._record_path(record_id)
+            if not path.is_file():
+                raise HistoryError(f"Meeting record not found: '{record_id}'")
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                record = MeetingRecord.from_dict(raw)
+            except (OSError, json.JSONDecodeError) as exc:
+                raise HistoryError(f"Failed to read meeting record '{record_id}': {exc}") from exc
+
+            record.title = cleaned_title
+            self._write_atomic(path, record.to_dict())
+            return record
+
     def delete(self, record_id: str) -> None:
         """Delete a saved meeting record by ID."""
         with self._lock:
@@ -138,3 +157,17 @@ class HistoryStore:
                 path.unlink()
             except OSError as exc:
                 raise HistoryError(f"Failed to delete meeting record '{record_id}': {exc}") from exc
+
+    def clear_all(self) -> int:
+        """Delete all saved meeting records and return the number removed."""
+        with self._lock:
+            if not self._dir.is_dir():
+                return 0
+            deleted = 0
+            for path in list(self._dir.glob("*.json")):
+                try:
+                    path.unlink()
+                    deleted += 1
+                except OSError as exc:
+                    raise HistoryError(f"Failed to delete meeting record '{path.name}': {exc}") from exc
+            return deleted

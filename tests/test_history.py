@@ -89,9 +89,18 @@ def test_history_store_crud_search_and_speaker_rename(tmp_path: Path) -> None:
     reloaded = store.get(rec1.id)
     assert reloaded.speakers == ["Alice", "Bob"]
 
-    # Delete
+    # Rename title
+    renamed_title = store.rename_title(rec1.id, "Q4 Product Launch Review")
+    assert renamed_title.title == "Q4 Product Launch Review"
+    assert store.get(rec1.id).title == "Q4 Product Launch Review"
+    with pytest.raises(HistoryError):
+        store.rename_title(rec1.id, "   ")
+
+    # Delete & clear_all
     store.delete(rec2.id)
     assert [item.id for item in store.list_summaries()] == [rec1.id]
+    assert store.clear_all() == 1
+    assert store.list_summaries() == []
 
     # Error handling: path traversal and missing record
     with pytest.raises(HistoryError):
@@ -171,7 +180,16 @@ def test_web_history_autosave_rename_and_delete_flow(tmp_path: Path) -> None:
         assert renamed.json()["speakers"] == ["Minji", "David"]
         assert "[Minji]" in renamed.json()["exports"]["txt"]
 
-        # Delete via DELETE -> subsequent GET returns 404
-        deleted = client.delete(f"/api/history/{history_id}")
-        assert deleted.status_code == 200
+        # Rename title via PATCH
+        title_resp = client.patch(
+            f"/api/history/{history_id}/title",
+            json={"title": "Q4 Sprint Kickoff"},
+        )
+        assert title_resp.status_code == 200
+        assert title_resp.json()["title"] == "Q4 Sprint Kickoff"
+
+        # Clear all via DELETE /api/history
+        cleared = client.delete("/api/history")
+        assert cleared.status_code == 200
+        assert cleared.json()["deleted_count"] == 1
         assert client.get(f"/api/history/{history_id}").status_code == 404

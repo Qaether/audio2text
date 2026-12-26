@@ -10,9 +10,19 @@
   const audioMeterWrap = document.getElementById("audioMeterWrap");
   const recordingTimer = document.getElementById("recordingTimer");
   const audioLevelBar = document.getElementById("audioLevelBar");
+  const liveSplitLayout = document.getElementById("liveSplitLayout");
+  const toggleLiveOptionsBtn = document.getElementById("toggleLiveOptionsBtn");
+  const liveOptionsDrawer = document.getElementById("liveOptionsDrawer");
+  const toggleLiveNotesBtn = document.getElementById("toggleLiveNotesBtn");
+  const fontDownBtn = document.getElementById("fontDownBtn");
+  const fontUpBtn = document.getElementById("fontUpBtn");
+  const translationOnlyBtn = document.getElementById("translationOnlyBtn");
   const captionFeed = document.getElementById("captionFeed");
   const jumpLatestBtn = document.getElementById("jumpLatestBtn");
+  const liveMemoPreview = document.getElementById("liveMemoPreview");
   const liveMemoViewer = document.getElementById("liveMemoViewer");
+  const regenerateLiveMemoBtn = document.getElementById("regenerateLiveMemoBtn");
+  const toggleLiveMemoModeBtn = document.getElementById("toggleLiveMemoModeBtn");
   const copyLiveMemoBtn = document.getElementById("copyLiveMemoBtn");
   const downloadLiveMemoBtn = document.getElementById("downloadLiveMemoBtn");
   const clearLiveBtn = document.getElementById("clearLiveBtn");
@@ -23,7 +33,9 @@
   const fileSubmitBtn = document.getElementById("fileSubmitBtn");
   const fileStatus = document.getElementById("fileStatus");
   const fileResultFeed = document.getElementById("fileResultFeed");
+  const fileMemoPreview = document.getElementById("fileMemoPreview");
   const fileMemoViewer = document.getElementById("fileMemoViewer");
+  const toggleFileMemoModeBtn = document.getElementById("toggleFileMemoModeBtn");
   const downloadFileMemoBtn = document.getElementById("downloadFileMemoBtn");
   const fileExportBtns = document.querySelectorAll("#fileExportBtns button");
 
@@ -89,8 +101,230 @@
   let liveAutoScroll = true;
   const AUTO_SCROLL_THRESHOLD_PX = 48;
   let lastLiveMemoMarkdown = "";
+  let lastLiveTranscript = null;
   let lastFileExports = null;
   let lastFileStem = "transcript";
+  let noticeTimer = null;
+
+  const UI_PREFS_KEY = "audio2text_ui_prefs_v1";
+  let captionFontScale = 1.0;
+  let translationOnlyMode = false;
+
+  function loadUiPrefs() {
+    try {
+      const raw = window.localStorage.getItem(UI_PREFS_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function saveUiPrefs(patch) {
+    try {
+      const next = { ...loadUiPrefs(), ...patch };
+      window.localStorage.setItem(UI_PREFS_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota / privacy mode errors
+    }
+  }
+
+  function applyCaptionPreferences() {
+    if (captionFeed) {
+      captionFeed.style.fontSize = `${Math.round(captionFontScale * 100)}%`;
+      captionFeed.classList.toggle("translation-only", translationOnlyMode);
+    }
+    if (translationOnlyBtn) {
+      translationOnlyBtn.classList.toggle("active", translationOnlyMode);
+    }
+  }
+
+  function setLiveNotesVisible(visible) {
+    if (!liveSplitLayout) return;
+    liveSplitLayout.classList.toggle("notes-collapsed", !visible);
+    if (toggleLiveNotesBtn) {
+      toggleLiveNotesBtn.classList.toggle("active", visible);
+    }
+  }
+
+  function appendInlineMarkdown(parent, text) {
+    const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+    let lastIdx = 0;
+    let match;
+    while ((match = tokenRe.exec(text)) !== null) {
+      if (match.index > lastIdx) {
+        parent.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+      }
+      const token = match[0];
+      if (token.startsWith("**") && token.endsWith("**")) {
+        const strong = document.createElement("strong");
+        strong.textContent = token.slice(2, -2);
+        parent.appendChild(strong);
+      } else if (token.startsWith("`") && token.endsWith("`")) {
+        const code = document.createElement("code");
+        code.textContent = token.slice(1, -1);
+        parent.appendChild(code);
+      }
+      lastIdx = match.index + token.length;
+    }
+    if (lastIdx < text.length) {
+      parent.appendChild(document.createTextNode(text.slice(lastIdx)));
+    }
+  }
+
+  function renderMarkdownInto(container, markdown, emptyHint) {
+    if (!container) return;
+    container.innerHTML = "";
+    const text = String(markdown || "").trim();
+    if (!text) {
+      const p = document.createElement("p");
+      p.className = "empty-hint";
+      p.textContent = emptyHint || "No notes available.";
+      container.appendChild(p);
+      return;
+    }
+
+    const lines = text.split(/\r?\n/);
+    let currentList = null;
+
+    const flushList = () => {
+      if (currentList) {
+        container.appendChild(currentList);
+        currentList = null;
+      }
+    };
+
+    lines.forEach((rawLine) => {
+      const line = rawLine.trimEnd();
+      const trimmed = line.trim();
+      if (!trimmed) {
+        flushList();
+        return;
+      }
+
+      if (trimmed.startsWith("### ")) {
+        flushList();
+        const h3 = document.createElement("h3");
+        appendInlineMarkdown(h3, trimmed.slice(4));
+        container.appendChild(h3);
+      } else if (trimmed.startsWith("## ")) {
+        flushList();
+        const h2 = document.createElement("h2");
+        appendInlineMarkdown(h2, trimmed.slice(3));
+        container.appendChild(h2);
+      } else if (trimmed.startsWith("# ")) {
+        flushList();
+        const h1 = document.createElement("h1");
+        appendInlineMarkdown(h1, trimmed.slice(2));
+        container.appendChild(h1);
+      } else if (/^[-*]\s+\[([ xX])\]\s+/.test(trimmed)) {
+        if (!currentList) currentList = document.createElement("ul");
+        const checked = /^[-*]\s+\[[xX]\]/.test(trimmed);
+        const body = trimmed.replace(/^[-*]\s+\[[ xX]\]\s+/, "");
+        const li = document.createElement("li");
+        li.className = "task-item";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = checked;
+        const span = document.createElement("span");
+        appendInlineMarkdown(span, body);
+        li.appendChild(cb);
+        li.appendChild(span);
+        currentList.appendChild(li);
+      } else if (/^[-*]\s+/.test(trimmed)) {
+        if (!currentList) currentList = document.createElement("ul");
+        const li = document.createElement("li");
+        appendInlineMarkdown(li, trimmed.replace(/^[-*]\s+/, ""));
+        currentList.appendChild(li);
+      } else {
+        flushList();
+        const p = document.createElement("p");
+        appendInlineMarkdown(p, trimmed);
+        container.appendChild(p);
+      }
+    });
+    flushList();
+  }
+
+  function wireMemoModeToggle(btn, previewEl, rawEl) {
+    if (!btn || !previewEl || !rawEl) return;
+    btn.addEventListener("click", () => {
+      const showRaw = rawEl.classList.contains("hidden");
+      rawEl.classList.toggle("hidden", !showRaw);
+      previewEl.classList.toggle("hidden", showRaw);
+      btn.textContent = showRaw ? "Preview" : "Raw";
+      btn.classList.toggle("active", showRaw);
+    });
+  }
+
+  wireMemoModeToggle(toggleLiveMemoModeBtn, liveMemoPreview, liveMemoViewer);
+  wireMemoModeToggle(toggleFileMemoModeBtn, fileMemoPreview, fileMemoViewer);
+
+  if (toggleLiveOptionsBtn && liveOptionsDrawer) {
+    toggleLiveOptionsBtn.addEventListener("click", () => {
+      const opening = liveOptionsDrawer.classList.contains("hidden");
+      liveOptionsDrawer.classList.toggle("hidden", !opening);
+      toggleLiveOptionsBtn.setAttribute("aria-expanded", String(opening));
+      toggleLiveOptionsBtn.classList.toggle("active", opening);
+    });
+  }
+
+  if (toggleLiveNotesBtn) {
+    toggleLiveNotesBtn.addEventListener("click", () => {
+      const isCollapsed = liveSplitLayout && liveSplitLayout.classList.contains("notes-collapsed");
+      setLiveNotesVisible(Boolean(isCollapsed));
+    });
+  }
+
+  if (fontDownBtn) {
+    fontDownBtn.addEventListener("click", () => {
+      captionFontScale = Math.max(0.85, Math.round((captionFontScale - 0.1) * 100) / 100);
+      applyCaptionPreferences();
+      saveUiPrefs({ captionFontScale });
+    });
+  }
+
+  if (fontUpBtn) {
+    fontUpBtn.addEventListener("click", () => {
+      captionFontScale = Math.min(1.45, Math.round((captionFontScale + 0.1) * 100) / 100);
+      applyCaptionPreferences();
+      saveUiPrefs({ captionFontScale });
+    });
+  }
+
+  if (translationOnlyBtn) {
+    translationOnlyBtn.addEventListener("click", () => {
+      translationOnlyMode = !translationOnlyMode;
+      applyCaptionPreferences();
+      saveUiPrefs({ translationOnlyMode });
+    });
+  }
+
+  const initPrefs = loadUiPrefs();
+  if (typeof initPrefs.captionFontScale === "number") {
+    captionFontScale = Math.min(1.45, Math.max(0.85, initPrefs.captionFontScale));
+  }
+  if (typeof initPrefs.translationOnlyMode === "boolean") {
+    translationOnlyMode = initPrefs.translationOnlyMode;
+  }
+  applyCaptionPreferences();
+
+  const liveSourceEl = document.getElementById("liveSource");
+  const liveSpeakerEl = document.getElementById("liveSpeakerCount");
+  const liveTranslateEl = document.getElementById("liveTranslate");
+  if (liveSourceEl && initPrefs.liveSource) liveSourceEl.value = initPrefs.liveSource;
+  if (liveSpeakerEl && initPrefs.liveSpeakerCount) liveSpeakerEl.value = String(initPrefs.liveSpeakerCount);
+  if (liveTranslateEl && typeof initPrefs.liveTranslate === "boolean") {
+    liveTranslateEl.checked = initPrefs.liveTranslate;
+  }
+  if (liveSourceEl) {
+    liveSourceEl.addEventListener("change", () => saveUiPrefs({ liveSource: liveSourceEl.value }));
+  }
+  if (liveSpeakerEl) {
+    liveSpeakerEl.addEventListener("change", () => saveUiPrefs({ liveSpeakerCount: liveSpeakerEl.value }));
+  }
+  if (liveTranslateEl) {
+    liveTranslateEl.addEventListener("change", () => saveUiPrefs({ liveTranslate: liveTranslateEl.checked }));
+  }
 
   function isNearBottom(el) {
     return el.scrollHeight - el.scrollTop - el.clientHeight <= AUTO_SCROLL_THRESHOLD_PX;
@@ -139,15 +373,27 @@
     });
   }
 
-  function showNotice(msg) {
+  function showNotice(msg, durationMs = 4200) {
     noticeBar.textContent = msg;
     noticeBar.classList.remove("hidden");
+    if (noticeTimer) clearTimeout(noticeTimer);
+    if (durationMs > 0) {
+      noticeTimer = setTimeout(() => {
+        noticeBar.classList.add("hidden");
+      }, durationMs);
+    }
   }
 
   function clearNotice() {
+    if (noticeTimer) {
+      clearTimeout(noticeTimer);
+      noticeTimer = null;
+    }
     noticeBar.classList.add("hidden");
     noticeBar.textContent = "";
   }
+
+  noticeBar.addEventListener("click", clearNotice);
 
   function formatSeconds(sec) {
     const total = Math.max(0, Math.floor(sec || 0));
@@ -210,6 +456,7 @@
     item.appendChild(orig);
 
     if (entry.translated_text) {
+      item.classList.add("has-translation");
       const trans = document.createElement("div");
       trans.className = "translated-text";
       trans.dataset.role = "translation";
@@ -222,6 +469,23 @@
       pending.textContent = "Translating...";
       item.appendChild(pending);
     }
+
+    item.title = "Click to copy caption";
+    item.addEventListener("click", async () => {
+      const transNode = item.querySelector('[data-role="translation"]');
+      const origNode = item.querySelector('[data-role="original"]');
+      const copyVal =
+        (transNode && !transNode.classList.contains("translating-hint") && transNode.textContent) ||
+        (origNode && origNode.textContent) ||
+        "";
+      if (!copyVal.trim()) return;
+      try {
+        await navigator.clipboard.writeText(copyVal.trim());
+        showNotice("Caption copied to clipboard.", 2000);
+      } catch {
+        // Ignore clipboard errors on click
+      }
+    });
 
     container.appendChild(item);
     scrollFeedIfFollowing(container, true);
@@ -266,6 +530,7 @@
 
     let transEl = item.querySelector('[data-role="translation"]');
     if (data.translated_text) {
+      item.classList.add("has-translation");
       if (!transEl) {
         transEl = document.createElement("div");
         transEl.dataset.role = "translation";
@@ -326,16 +591,49 @@
     scrollFeedIfFollowing(captionFeed, false);
   }
 
-  function downloadText(filename, content) {
-    const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+  function sanitizeFilename(filename, fallback = "meeting_notes.md") {
+    const cleaned = String(filename || "")
+      .trim()
+      .replace(/[<>:"/\\|?*\x00-\x1f]+/g, "_")
+      .replace(/^[.\s]+|[.\s]+$/g, "");
+    return cleaned || fallback;
+  }
+
+  async function downloadText(filename, content) {
+    const safeName = sanitizeFilename(filename);
+    const text = String(content ?? "");
+    if (window.pywebview && window.pywebview.api && typeof window.pywebview.api.save_text_file === "function") {
+      try {
+        const result = await window.pywebview.api.save_text_file(safeName, text);
+        if (result && result.saved) {
+          showNotice(`Saved to ${result.path}`);
+        } else if (result && result.error) {
+          showNotice(`Save failed: ${result.error}`);
+        }
+        return;
+      } catch (err) {
+        showNotice(`Save failed: ${err && err.message ? err.message : err}`);
+        return;
+      }
+    }
+
+    try {
+      const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = safeName;
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        a.remove();
+        URL.revokeObjectURL(url);
+      }, 1000);
+      showNotice(`Saved ${safeName}`);
+    } catch (err) {
+      showNotice(`Save failed: ${err && err.message ? err.message : err}`);
+    }
   }
 
   function formatModelLabel(modelId) {
@@ -408,9 +706,20 @@
     if (!select || !customInput) return;
     select.addEventListener("change", () => {
       const isCustom = select.value === CUSTOM_VALUE;
-      customInput.classList.toggle("hidden", !isCustom);
+      const wrap = document.getElementById(`${customId}Wrap`);
+      if (wrap) {
+        wrap.classList.toggle("hidden", !isCustom);
+        if (isCustom && liveOptionsDrawer) {
+          liveOptionsDrawer.classList.remove("hidden");
+        }
+      } else {
+        customInput.classList.toggle("hidden", !isCustom);
+      }
       customInput.required = isCustom;
       if (isCustom) customInput.focus();
+      if (selectId === "liveNoteTemplate" && !isCustom) {
+        saveUiPrefs({ liveNoteTemplate: select.value });
+      }
     });
   });
 
@@ -526,11 +835,12 @@
 
   function resetLiveViewUI() {
     captionFeed.innerHTML =
-      '<p class="empty-hint">Start a meeting to view live speech recognition and real-time translations here.</p>';
+      '<p class="empty-hint">Click <strong>Start Meeting</strong> to begin real-time speech recognition and live translation.</p>';
     resetLiveAutoScroll();
+    lastLiveTranscript = null;
+    if (regenerateLiveMemoBtn) regenerateLiveMemoBtn.disabled = true;
     setLiveMemo("");
-    liveMemoViewer.textContent =
-      "Structured summary, key points, decisions, and action items will appear here when the meeting ends.";
+    setLiveNotesVisible(false);
     meetingStatus.textContent = "Idle";
   }
 
@@ -539,8 +849,7 @@
     if (input) input.value = "";
     fileResultFeed.innerHTML =
       '<p class="empty-hint">Choose an audio file and start transcription to see timestamped segments here.</p>';
-    fileMemoViewer.textContent =
-      'Enable "Generate Meeting Notes" to create a structured Markdown summary.';
+    setFileMemo("", 'Enable "Generate Meeting Notes" to create a structured summary.');
     fileStatus.textContent = "Idle";
     lastFileExports = null;
     lastFileStem = "transcript";
@@ -623,7 +932,8 @@
       labelMap[t.id] = t.label || t.id;
     });
     const labelFn = (id) => labelMap[id] || id;
-    populateGroupedSelect("liveNoteTemplate", "liveNoteTemplateCustom", "standard", [{ label: "", items: ids }], labelFn);
+    const savedTemplate = loadUiPrefs().liveNoteTemplate || "standard";
+    populateGroupedSelect("liveNoteTemplate", "liveNoteTemplateCustom", savedTemplate, [{ label: "", items: ids }], labelFn);
     populateGroupedSelect("fileNoteTemplate", "fileNoteTemplateCustom", "standard", [{ label: "", items: ids }], labelFn);
   }
 
@@ -661,8 +971,13 @@
           captionFeed.innerHTML = "";
           msg.data.entries.forEach((entry) => appendCaption(captionFeed, entry));
         }
+        if (msg.data.transcript) {
+          lastLiveTranscript = msg.data.transcript;
+          if (regenerateLiveMemoBtn) regenerateLiveMemoBtn.disabled = false;
+        }
         if (msg.data.memo && msg.data.memo.markdown) {
           setLiveMemo(msg.data.memo.markdown);
+          setLiveNotesVisible(true);
         }
       } else if (msg.type === "level" && msg.data) {
         updateAudioLevel(msg.data.level);
@@ -680,15 +995,18 @@
       } else if (msg.type === "stopped" && msg.data) {
         clearPartialCaption();
         updateMeetingUI(false);
+        if (msg.data.transcript) {
+          lastLiveTranscript = msg.data.transcript;
+          if (regenerateLiveMemoBtn) regenerateLiveMemoBtn.disabled = false;
+        }
         if (msg.data.memo && msg.data.memo.markdown) {
           setLiveMemo(msg.data.memo.markdown);
+          setLiveNotesVisible(true);
         } else if (msg.data.memo_error) {
           showNotice(`Meeting notes warning: ${msg.data.memo_error}`);
-          setLiveMemo("");
-          liveMemoViewer.textContent = "Failed to generate meeting notes.";
+          setLiveMemo("", "Failed to generate meeting notes.");
         } else {
-          setLiveMemo("");
-          liveMemoViewer.textContent = "No speech detected; meeting notes were not generated.";
+          setLiveMemo("", "No speech detected; meeting notes were not generated.");
         }
       } else if (msg.type === "reset") {
         updateMeetingUI(false);
@@ -747,16 +1065,39 @@
   function updateMeetingUI(active) {
     meetingActive = Boolean(active);
     startBtn.disabled = meetingActive;
+    startBtn.classList.toggle("hidden", meetingActive);
     stopBtn.disabled = !meetingActive;
-    meetingStatus.textContent = meetingActive ? "Recording & Translating..." : "Idle";
+    stopBtn.classList.toggle("hidden", !meetingActive);
+    meetingStatus.textContent = meetingActive ? "Live" : "Idle";
     setRecordingTimerActive(meetingActive);
+    if (meetingActive && liveOptionsDrawer) {
+      liveOptionsDrawer.classList.add("hidden");
+      if (toggleLiveOptionsBtn) {
+        toggleLiveOptionsBtn.setAttribute("aria-expanded", "false");
+        toggleLiveOptionsBtn.classList.remove("active");
+      }
+    }
   }
 
-  function setLiveMemo(markdown) {
-    lastLiveMemoMarkdown = markdown;
-    liveMemoViewer.textContent = markdown;
-    copyLiveMemoBtn.disabled = !markdown;
-    downloadLiveMemoBtn.disabled = !markdown;
+  function setLiveMemo(
+    markdown,
+    emptyHint = "Structured summary, key points, decisions, and action items will appear here when the meeting ends."
+  ) {
+    lastLiveMemoMarkdown = markdown || "";
+    liveMemoViewer.textContent = lastLiveMemoMarkdown || emptyHint;
+    renderMarkdownInto(liveMemoPreview, lastLiveMemoMarkdown, emptyHint);
+    copyLiveMemoBtn.disabled = !lastLiveMemoMarkdown;
+    downloadLiveMemoBtn.disabled = !lastLiveMemoMarkdown;
+  }
+
+  function setFileMemo(
+    markdown,
+    emptyHint = 'Enable "Generate Meeting Notes" to create a structured summary.'
+  ) {
+    const text = markdown || "";
+    fileMemoViewer.textContent = text || emptyHint;
+    renderMarkdownInto(fileMemoPreview, text, emptyHint);
+    downloadFileMemoBtn.disabled = !text;
   }
 
   startBtn.addEventListener("click", async () => {
@@ -783,7 +1124,10 @@
       if (!res.ok) throw new Error(data.detail || "Failed to start meeting");
       captionFeed.innerHTML = "";
       resetLiveAutoScroll();
-      liveMemoViewer.textContent = "Meeting in progress... Notes will be generated automatically when stopped.";
+      lastLiveTranscript = null;
+      if (regenerateLiveMemoBtn) regenerateLiveMemoBtn.disabled = true;
+      setLiveMemo("", "Meeting in progress... Notes will be generated automatically when stopped.");
+      setLiveNotesVisible(false);
       updateMeetingUI(true);
     } catch (err) {
       showNotice(err.message);
@@ -793,7 +1137,7 @@
 
   stopBtn.addEventListener("click", async () => {
     stopBtn.disabled = true;
-    meetingStatus.textContent = "Stopping & generating notes...";
+    meetingStatus.textContent = "Generating notes...";
     try {
       const res = await fetch("/api/meeting/stop", {
         method: "POST",
@@ -805,15 +1149,18 @@
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Failed to stop meeting");
+      if (data.transcript) {
+        lastLiveTranscript = data.transcript;
+        if (regenerateLiveMemoBtn) regenerateLiveMemoBtn.disabled = false;
+      }
       if (data.memo && data.memo.markdown) {
         setLiveMemo(data.memo.markdown);
+        setLiveNotesVisible(true);
       } else if (data.memo_error) {
         showNotice(`Meeting notes warning: ${data.memo_error}`);
-        setLiveMemo("");
-        liveMemoViewer.textContent = "Failed to generate meeting notes.";
+        setLiveMemo("", "Failed to generate meeting notes.");
       } else {
-        setLiveMemo("");
-        liveMemoViewer.textContent = "No speech detected; meeting notes were not generated.";
+        setLiveMemo("", "No speech detected; meeting notes were not generated.");
       }
       updateMeetingUI(false);
     } catch (err) {
@@ -821,6 +1168,39 @@
       updateMeetingUI(false);
     }
   });
+
+  if (regenerateLiveMemoBtn) {
+    regenerateLiveMemoBtn.addEventListener("click", async () => {
+      if (!lastLiveTranscript) return;
+      regenerateLiveMemoBtn.disabled = true;
+      const prevLabel = regenerateLiveMemoBtn.textContent;
+      regenerateLiveMemoBtn.textContent = "Regenerating...";
+      try {
+        const res = await fetch("/api/summarize", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            transcript: lastLiveTranscript,
+            target_language: readSelectValue("liveTargetLang", "liveTargetLangCustom") || "ko",
+            title: document.getElementById("liveTitle").value || undefined,
+            note_template: readSelectValue("liveNoteTemplate", "liveNoteTemplateCustom") || "standard",
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Failed to regenerate notes");
+        if (data.markdown) {
+          setLiveMemo(data.markdown);
+          setLiveNotesVisible(true);
+          showNotice(`Notes regenerated (${data.template || "standard"}).`);
+        }
+      } catch (err) {
+        showNotice(err.message);
+      } finally {
+        regenerateLiveMemoBtn.textContent = prevLabel;
+        regenerateLiveMemoBtn.disabled = !lastLiveTranscript;
+      }
+    });
+  }
 
   clearLiveBtn.addEventListener("click", () => {
     captionFeed.innerHTML = '<p class="empty-hint">Caption feed cleared.</p>';
@@ -896,11 +1276,9 @@
       });
 
       if (data.memo && data.memo.markdown) {
-        fileMemoViewer.textContent = data.memo.markdown;
-        downloadFileMemoBtn.disabled = false;
+        setFileMemo(data.memo.markdown);
       } else {
-        fileMemoViewer.textContent = "Meeting notes were not requested.";
-        downloadFileMemoBtn.disabled = true;
+        setFileMemo("", "Meeting notes were not requested.");
       }
 
       if (Array.isArray(data.notices) && data.notices.length > 0) {
@@ -980,28 +1358,45 @@
 
   const historySearchInput = document.getElementById("historySearchInput");
   const refreshHistoryBtn = document.getElementById("refreshHistoryBtn");
+  const clearAllHistoryBtn = document.getElementById("clearAllHistoryBtn");
   const historyList = document.getElementById("historyList");
   const historyDetailTitle = document.getElementById("historyDetailTitle");
+  const renameHistoryTitleBtn = document.getElementById("renameHistoryTitleBtn");
+  const historyTitleEditRow = document.getElementById("historyTitleEditRow");
+  const historyTitleInput = document.getElementById("historyTitleInput");
+  const saveHistoryTitleBtn = document.getElementById("saveHistoryTitleBtn");
+  const cancelHistoryTitleBtn = document.getElementById("cancelHistoryTitleBtn");
   const historyDetailMeta = document.getElementById("historyDetailMeta");
   const historyExportBtns = document.querySelectorAll("[data-history-export]");
+  const toggleHistoryMemoModeBtn = document.getElementById("toggleHistoryMemoModeBtn");
   const deleteHistoryBtn = document.getElementById("deleteHistoryBtn");
   const historySpeakerBar = document.getElementById("historySpeakerBar");
   const historySpeakerInputs = document.getElementById("historySpeakerInputs");
   const applySpeakerRenameBtn = document.getElementById("applySpeakerRenameBtn");
   const historyTranscriptFeed = document.getElementById("historyTranscriptFeed");
+  const historyMemoPreview = document.getElementById("historyMemoPreview");
   const historyMemoViewer = document.getElementById("historyMemoViewer");
+
+  wireMemoModeToggle(toggleHistoryMemoModeBtn, historyMemoPreview, historyMemoViewer);
 
   let activeHistoryRecord = null;
 
+  function closeHistoryTitleEditor() {
+    if (historyTitleEditRow) historyTitleEditRow.classList.add("hidden");
+  }
+
   function renderHistoryDetail(record) {
     activeHistoryRecord = record;
+    closeHistoryTitleEditor();
     if (!record) {
       historyDetailTitle.textContent = "Select a saved meeting";
+      if (renameHistoryTitleBtn) renameHistoryTitleBtn.classList.add("hidden");
       historyDetailMeta.textContent = "";
       historySpeakerBar.classList.add("hidden");
       historyTranscriptFeed.innerHTML =
         '<p class="empty-hint">Choose a meeting from the left list to view its transcript, translations, and speakers.</p>';
       historyMemoViewer.textContent = "Meeting notes for the selected archive will appear here.";
+      renderMarkdownInto(historyMemoPreview, "", "Meeting notes for the selected archive will appear here.");
       historyExportBtns.forEach((btn) => {
         btn.disabled = true;
       });
@@ -1010,6 +1405,7 @@
     }
 
     historyDetailTitle.textContent = record.title || "Untitled Meeting";
+    if (renameHistoryTitleBtn) renameHistoryTitleBtn.classList.remove("hidden");
     const metaParts = [
       record.source_type === "file" ? "Audio File" : "Live Meeting",
       (record.created_at || "").replace("T", " ").replace("Z", " UTC"),
@@ -1018,9 +1414,10 @@
     historyDetailMeta.textContent = metaParts.join(" · ");
 
     const exportsMap = record.exports || {};
+    const memoMarkdown = exportsMap.markdown || (record.memo && record.memo.markdown) || "";
     historyExportBtns.forEach((btn) => {
       const fmt = btn.dataset.historyExport;
-      btn.disabled = !exportsMap[fmt];
+      btn.disabled = fmt === "markdown" ? !memoMarkdown : !exportsMap[fmt];
     });
     deleteHistoryBtn.disabled = false;
 
@@ -1059,10 +1456,12 @@
       historyTranscriptFeed.appendChild(fallback);
     }
 
-    if (record.memo && record.memo.markdown) {
-      historyMemoViewer.textContent = record.memo.markdown;
+    if (memoMarkdown) {
+      historyMemoViewer.textContent = memoMarkdown;
+      renderMarkdownInto(historyMemoPreview, memoMarkdown);
     } else {
       historyMemoViewer.textContent = "No meeting notes were saved for this record.";
+      renderMarkdownInto(historyMemoPreview, "", "No meeting notes were saved for this record.");
     }
   }
 
@@ -1101,6 +1500,9 @@
       }
 
       items.forEach((item) => {
+        const row = document.createElement("div");
+        row.className = "history-item-row";
+
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "history-item";
@@ -1134,7 +1536,32 @@
         }
 
         btn.addEventListener("click", () => openHistoryRecord(item.id));
-        historyList.appendChild(btn);
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "history-quick-delete";
+        delBtn.title = "Delete this meeting";
+        delBtn.setAttribute("aria-label", `Delete ${item.title}`);
+        delBtn.textContent = "\u00d7";
+        delBtn.addEventListener("click", async (ev) => {
+          ev.stopPropagation();
+          try {
+            const delRes = await fetch(`/api/history/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+            const delData = await delRes.json();
+            if (!delRes.ok) throw new Error(delData.detail || "Failed to delete record");
+            if (activeHistoryRecord && activeHistoryRecord.id === item.id) {
+              renderHistoryDetail(null);
+            }
+            loadHistory(historySearchInput.value);
+            showNotice("Saved meeting deleted.");
+          } catch (err) {
+            showNotice(err.message);
+          }
+        });
+
+        row.appendChild(btn);
+        row.appendChild(delBtn);
+        historyList.appendChild(row);
       });
     } catch (err) {
       showNotice(err.message);
@@ -1144,6 +1571,73 @@
   refreshHistoryBtn.addEventListener("click", () => {
     loadHistory(historySearchInput.value);
   });
+
+  if (clearAllHistoryBtn) {
+    clearAllHistoryBtn.addEventListener("click", async () => {
+      if (!window.confirm("Delete all saved meeting history? This cannot be undone.")) return;
+      try {
+        const res = await fetch("/api/history", { method: "DELETE" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Failed to clear history");
+        renderHistoryDetail(null);
+        loadHistory("");
+        showNotice(`Cleared ${data.deleted_count || 0} saved meeting(s).`);
+      } catch (err) {
+        showNotice(err.message);
+      }
+    });
+  }
+
+  if (renameHistoryTitleBtn && historyTitleEditRow && historyTitleInput) {
+    renameHistoryTitleBtn.addEventListener("click", () => {
+      if (!activeHistoryRecord) return;
+      historyTitleInput.value = activeHistoryRecord.title || "";
+      historyTitleEditRow.classList.remove("hidden");
+      historyTitleInput.focus();
+      historyTitleInput.select();
+    });
+  }
+
+  if (cancelHistoryTitleBtn) {
+    cancelHistoryTitleBtn.addEventListener("click", closeHistoryTitleEditor);
+  }
+
+  async function submitHistoryTitleRename() {
+    if (!activeHistoryRecord || !historyTitleInput) return;
+    const nextTitle = historyTitleInput.value.trim();
+    if (!nextTitle) {
+      showNotice("Meeting title cannot be empty.");
+      return;
+    }
+    try {
+      const res = await fetch(`/api/history/${encodeURIComponent(activeHistoryRecord.id)}/title`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: nextTitle }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Failed to rename meeting");
+      renderHistoryDetail(data);
+      loadHistory(historySearchInput.value);
+      showNotice("Meeting title updated.");
+    } catch (err) {
+      showNotice(err.message);
+    }
+  }
+
+  if (saveHistoryTitleBtn) {
+    saveHistoryTitleBtn.addEventListener("click", submitHistoryTitleRename);
+  }
+  if (historyTitleInput) {
+    historyTitleInput.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        submitHistoryTitleRename();
+      } else if (ev.key === "Escape") {
+        closeHistoryTitleEditor();
+      }
+    });
+  }
 
   let historySearchTimer = null;
   historySearchInput.addEventListener("input", () => {
@@ -1198,9 +1692,13 @@
 
   historyExportBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
-      if (!activeHistoryRecord || !activeHistoryRecord.exports) return;
+      if (!activeHistoryRecord) return;
       const fmt = btn.dataset.historyExport;
-      const content = activeHistoryRecord.exports[fmt];
+      const exportsMap = activeHistoryRecord.exports || {};
+      const content =
+        fmt === "markdown"
+          ? exportsMap.markdown || (activeHistoryRecord.memo && activeHistoryRecord.memo.markdown) || ""
+          : exportsMap[fmt];
       if (!content) return;
       const stem = (activeHistoryRecord.title || "meeting").replace(/\s+/g, "_");
       const ext = fmt === "markdown" ? "md" : fmt;
